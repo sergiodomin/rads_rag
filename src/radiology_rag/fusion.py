@@ -156,7 +156,8 @@ class FusedRAG:
             )
         return results
 
-    def respond(self, payload, plan):
+    def respond(self, payload, plan, *, already_locked=False, resource_limits=None,
+                retrieval_method="hybrid"):
         question, history, encoder, collection = validate_request(payload)
         system = payload.get("system", "PI-RADS")
         config = getattr(self.engine, "chat_retrieval", {})
@@ -173,7 +174,7 @@ class FusedRAG:
                 and collection not in names
             ):
                 raise ValueError("Selecciona segmentación estructural para incluir BI-RADS.")
-        if not self.engine._lock.acquire(blocking=False):
+        if not already_locked and not self.engine._lock.acquire(blocking=False):
             raise BusyError("Hay otra consulta o evaluación en curso.")
         started = time.perf_counter()
         try:
@@ -183,7 +184,7 @@ class FusedRAG:
                 encoder,
                 collection,
                 system,
-                method="hybrid",
+                method=retrieval_method,
                 include_trace=True,
                 candidate_count=config.get("candidate_count", 20),
                 reranker="none",
@@ -232,146 +233,201 @@ class FusedRAG:
                 protected_ids=protected,
                 category_first=True,
             )
-            spec = self.visual.spec()
-            generation_history = [] if metrics.get("comparison") else history
-
-            def messages_for(sources):
-                messages = grounded_messages(
-                    question,
-                    generation_history,
-                    sources,
-                    normalized_question=metrics["normalized_question"],
-                )
-                messages[0]["content"] = SYSTEM
-                content = json.loads(messages[-1]["content"])
-                image_ids = [s["id"] for s in sources if s["evidence_type"] == "image"]
-                for fragment, source in zip(content["document_fragments"], sources, strict=True):
-                    fragment["evidence_type"] = source["evidence_type"]
-                content = {"image_source_ids": image_ids, **content}
-                if image_ids:
-                    label = image_ids[0]
-                    messages[0]["content"] += (
-                        f"\nLa única imagen adjunta tiene source_id {label}. "
-                        f"Para describir colores o flechas usa image_source_id={label}, "
-                        "aunque otra fuente textual mencione el mismo tema. "
-                        "No atribuyas el contenido de la imagen a una fuente de tipo text."
-                    )
-                messages[0]["content"] += "\nEsquema de salida: " + json.dumps(
-                    response_schema(sources), ensure_ascii=False
-                )
-                if metrics.get("comparison"):
-                    messages[0]["content"] += "\nCompara por separado y cita ambos sistemas."
-                messages[-1]["content"] = json.dumps(content, ensure_ascii=False)
-                return messages
-
-            selected, messages, budget, excluded = pack_context(
-                selected, messages_for, lambda m, image: self.visual.budget(spec, m, image)
+            remaining = None
+            if resource_limits is not None:
+                remaining = resource_limits.seconds - (time.perf_counter() - started)
+                if remaining <= 0:
+                    raise TimeoutError("Common RAG time budget exhausted")
+            return self.generate_sources(
+                question, history, selected, metrics, plan,
+                trace_inputs=dict(texts=texts, pictures=pictures, pool=pool, scores=scores,
+                                  details=details, retrieval=retrieval, started=started,
+                                  reranker=reranker, ranking_metrics=ranking_metrics),
+                timeout_seconds=remaining / 4 if remaining is not None else None,
+                total_token_limit=(resource_limits.total_tokens if resource_limits else None),
             )
-            image_sources = [s for s in selected if s["evidence_type"] == "image"]
-            if required and not any(s.get("asset_id") == required for s in image_sources):
-                raise ValueError("La imagen necesaria no cabe con el contexto seleccionado.")
-            trace = {
-                "fusion": "deduplicated_union_then_textual_proxy_reranking",
-                "text_candidate_count": len(texts),
-                "image_candidate_count": len(pictures),
-                "visual_ranking_representation": "title_keywords_caption_pdf_text_not_pixels",
-                "required_visual_asset": required,
-                "excluded_for_budget": excluded,
-                "text_retrieval": retrieval,
-                "candidates": [
-                    {
-                        "initial_rank": i + 1,
-                        "chunk_id": s["chunk_id"],
-                        "document_id": s["document_id"],
-                        "type": s["evidence_type"],
-                        "representation": s["ranking_representation"],
-                        "rerank_score": scores[i] if scores else None,
-                        "pair": details[i] if details else None,
-                        "selected_id": next(
-                            (v["id"] for v in selected if v["chunk_id"] == s["chunk_id"]), None
-                        ),
-                    }
-                    for i, s in enumerate(pool)
-                ],
-                "messages_without_images": deepcopy(messages),
-            }
-            for source in image_sources:
-                asset = next(
-                    a for a in self.visual.index()["assets"] if a["id"] == source["asset_id"]
-                )
-                doc = self.engine.documents[asset["document_id"]]
-                if (
-                    asset["source_sha256"] != doc.get("expected_sha256")
-                    or sha256_file(within(self.root, doc["local_path"])) != asset["source_sha256"]
-                ):
-                    raise ValueError("La imagen no corresponde al PDF registrado.")
-                if (
-                    asset.get("xml_sha256")
-                    and sha256_file(within(self.root, doc["local_path"]).with_suffix(".xml"))
-                    != asset["xml_sha256"]
-                ):
-                    raise ValueError("El XML de la imagen ha cambiado.")
-                if max(asset["image_size"]) > spec["max_image_edge"]:
-                    raise ValueError("La imagen excede los límites del generador.")
-                path = self.visual.image_path(source["asset_id"])
-                messages[-1]["images"] = [base64.b64encode(path.read_bytes()).decode("ascii")]
-            retrieval_seconds = time.perf_counter() - started
-            if not selected:
-                raise ValueError("No hay evidencia que quepa en el contexto del generador.")
-            schema = response_schema(selected)
-            trace["response_schema"] = schema
-            generated = self.visual.generate(spec, messages, response_format=schema)
-            answer, cited, reason, structured = parse_response(generated.content, selected)
-            if not reason and required and not cited.intersection(s["id"] for s in image_sources):
-                reason = "missing_visual_citation"
-            elif (
-                not reason
-                and metrics.get("comparison")
-                and not set(metrics["named_systems"])
-                <= {s["system"] for s in selected if s["id"] in cited}
-            ):
-                reason = "missing_comparison_sources"
-            elif not reason and not image_sources:
-                _, _, _, reason = check_citations(answer, selected)
-            result = {
-                "run_id": uuid.uuid4().hex,
-                "answer": NO_EVIDENCE if reason else answer,
-                "raw_answer": generated.content,
-                "structured_response": structured,
-                "sources": selected,
-                "cited_sources": [] if reason else sorted(cited),
-                "abstained": bool(reason),
-                "abstention_reason": reason,
-                "answer_mode": "multimodal_common",
-                "truncated": generated.done_reason in {"length", "max_tokens"},
-                "interpretation_status": "generated_not_expert_reviewed",
-                "routing": {
-                    "strategy": "shared_candidate_pool_v1",
-                    "modality": "combined" if image_sources else "text",
-                    "context": image_sources[0]["asset_id"] if image_sources else "",
-                    "reason": plan["reason"],
-                },
-                "metrics": {
-                    **metrics,
-                    **generated.metrics(),
-                    **budget,
-                    "retrieval_seconds": retrieval_seconds,
-                    "reranker": reranker,
-                    "reranking": ranking_metrics,
-                    "images_sent": len(image_sources),
-                    "text_sources": sum(s["evidence_type"] == "text" for s in selected),
-                    "total_seconds": time.perf_counter() - started,
-                    "model_digest": spec["ollama_digest"],
-                    "citation_semantic_support": None,
-                },
-                "trace": trace,
-            }
-            result["trace"]["generator_profile"] = spec
-            atomic_json(self.root / f"output/unified/runs/{result['run_id']}.json", result)
-            return result
         finally:
             try:
                 self.engine.release_encoder()
             finally:
                 self.engine._phase = "ready"
-                self.engine._lock.release()
+                if not already_locked:
+                    self.engine._lock.release()
+
+    def generate_sources(self, question, history, selected, metrics, plan, *,
+                         trace_inputs=None, profile=None, timeout_seconds=None,
+                         total_token_limit=None):
+        """Generate from existing evidence; caller owns the engine resource lock.
+
+        Shared by the baseline and the agent. No retrieval or agent loop here.
+        """
+        inputs = trace_inputs or {}
+        started = inputs.get("started", time.perf_counter())
+        texts = inputs.get("texts", [s for s in selected if s["evidence_type"] == "text"])
+        pictures = inputs.get("pictures", [s for s in selected if s["evidence_type"] == "image"])
+        pool = inputs.get("pool", [{**s, "ranking_representation": s["text"]} for s in selected])
+        scores, details = inputs.get("scores", []), inputs.get("details", [])
+        retrieval = inputs.get("retrieval", {})
+        reranker = inputs.get("reranker", "none")
+        ranking_metrics = inputs.get("ranking_metrics", {})
+        required = plan.get("asset_id")
+        spec = profile or self.visual.spec()
+        generation_history = [] if metrics.get("comparison") else history
+
+        def messages_for(sources):
+            messages = grounded_messages(
+                question,
+                generation_history,
+                sources,
+                normalized_question=metrics["normalized_question"],
+            )
+            messages[0]["content"] = SYSTEM
+            if plan.get("breast_modality"):
+                messages[0]["content"] += (
+                    f"\nLimita la respuesta a {plan['breast_modality']}. Distingue los "
+                    "descriptores del hallazgo de la categoría final BI-RADS. Identifica "
+                    "la revisión secundaria como tal. Cita sólo los pasajes que sustentan "
+                    "la respuesta y abstente si falta evidencia de la modalidad solicitada."
+                )
+            if plan.get("requires_calcification"):
+                messages[0]["content"] += (
+                    "\nUsa únicamente afirmaciones que los pasajes vinculen explícitamente "
+                    "con calcificaciones en la modalidad solicitada. Devuelve abstain=true "
+                    "si los pasajes no respaldan el aspecto solicitado de ese hallazgo."
+                )
+            if plan.get("grounded_recovery"):
+                messages[0]["content"] += (
+                    "\nComprueba cada parte de la pregunta por separado. Si algún punto esencial "
+                    "carece de respaldo en los pasajes, devuelve abstain=true. Usa sólo las "
+                    "fuentes que sustentan la respuesta y conserva cualquier excepción relevante."
+                )
+            content = json.loads(messages[-1]["content"])
+            image_ids = [s["id"] for s in sources if s["evidence_type"] == "image"]
+            for fragment, source in zip(content["document_fragments"], sources, strict=True):
+                fragment["evidence_type"] = source["evidence_type"]
+            content = {"image_source_ids": image_ids, **content}
+            if image_ids:
+                label = image_ids[0]
+                messages[0]["content"] += (
+                    f"\nLa única imagen adjunta tiene source_id {label}. "
+                    f"Para describir colores o flechas usa image_source_id={label}, "
+                    "aunque otra fuente textual mencione el mismo tema. "
+                    "No atribuyas el contenido de la imagen a una fuente de tipo text."
+                )
+            messages[0]["content"] += "\nEsquema de salida: " + json.dumps(
+                response_schema(sources), ensure_ascii=False
+            )
+            if metrics.get("comparison"):
+                messages[0]["content"] += "\nCompara por separado y cita ambos sistemas."
+            messages[-1]["content"] = json.dumps(content, ensure_ascii=False)
+            return messages
+
+        selected, messages, budget, excluded = pack_context(
+            selected, messages_for, lambda m, image: self.visual.budget(spec, m, image)
+        )
+        if total_token_limit is not None and budget["budgeted_total_tokens"] > total_token_limit:
+            raise ValueError("Common RAG token budget exhausted")
+        image_sources = [s for s in selected if s["evidence_type"] == "image"]
+        if required and not any(s.get("asset_id") == required for s in image_sources):
+            raise ValueError("La imagen necesaria no cabe con el contexto seleccionado.")
+        trace = {
+            "fusion": "deduplicated_union_then_textual_proxy_reranking",
+            "text_candidate_count": len(texts),
+            "image_candidate_count": len(pictures),
+            "visual_ranking_representation": "title_keywords_caption_pdf_text_not_pixels",
+            "required_visual_asset": required,
+            "excluded_for_budget": excluded,
+            "text_retrieval": retrieval,
+            "candidates": [
+                {
+                    "initial_rank": i + 1,
+                    "chunk_id": s["chunk_id"],
+                    "document_id": s["document_id"],
+                    "type": s["evidence_type"],
+                    "representation": s["ranking_representation"],
+                    "rerank_score": scores[i] if scores else None,
+                    "pair": details[i] if details else None,
+                    "selected_id": next(
+                        (v["id"] for v in selected if v["chunk_id"] == s["chunk_id"]), None
+                    ),
+                }
+                for i, s in enumerate(pool)
+            ],
+            "messages_without_images": deepcopy(messages),
+        }
+        for source in image_sources:
+            asset = next(
+                a for a in self.visual.index()["assets"] if a["id"] == source["asset_id"]
+            )
+            doc = self.engine.documents[asset["document_id"]]
+            if (
+                asset["source_sha256"] != doc.get("expected_sha256")
+                or sha256_file(within(self.root, doc["local_path"])) != asset["source_sha256"]
+            ):
+                raise ValueError("La imagen no corresponde al PDF registrado.")
+            if (
+                asset.get("xml_sha256")
+                and sha256_file(within(self.root, doc["local_path"]).with_suffix(".xml"))
+                != asset["xml_sha256"]
+            ):
+                raise ValueError("El XML de la imagen ha cambiado.")
+            if max(asset["image_size"]) > spec["max_image_edge"]:
+                raise ValueError("La imagen excede los límites del generador.")
+            path = self.visual.image_path(source["asset_id"])
+            messages[-1]["images"] = [base64.b64encode(path.read_bytes()).decode("ascii")]
+        retrieval_seconds = time.perf_counter() - started
+        if not selected:
+            raise ValueError("No hay evidencia que quepa en el contexto del generador.")
+        schema = response_schema(selected)
+        trace["response_schema"] = schema
+        generated = self.visual.generate(spec, messages, response_format=schema,
+                                         **({"timeout_seconds": timeout_seconds}
+                                            if timeout_seconds is not None else {}))
+        answer, cited, reason, structured = parse_response(generated.content, selected)
+        if not reason and required and not cited.intersection(s["id"] for s in image_sources):
+            reason = "missing_visual_citation"
+        elif (
+            not reason
+            and metrics.get("comparison")
+            and not set(metrics["named_systems"])
+            <= {s["system"] for s in selected if s["id"] in cited}
+        ):
+            reason = "missing_comparison_sources"
+        elif not reason and not image_sources:
+            _, _, _, reason = check_citations(answer, selected)
+        result = {
+            "run_id": uuid.uuid4().hex,
+            "answer": NO_EVIDENCE if reason else answer,
+            "raw_answer": generated.content,
+            "structured_response": structured,
+            "sources": selected,
+            "cited_sources": [] if reason else sorted(cited),
+            "abstained": bool(reason),
+            "abstention_reason": reason,
+            "answer_mode": "multimodal_common",
+            "truncated": generated.done_reason in {"length", "max_tokens"},
+            "interpretation_status": "generated_not_expert_reviewed",
+            "routing": {
+                "strategy": "shared_candidate_pool_v1",
+                "modality": "combined" if image_sources else "text",
+                "context": image_sources[0]["asset_id"] if image_sources else "",
+                "reason": plan["reason"],
+            },
+            "metrics": {
+                **metrics,
+                **generated.metrics(),
+                **budget,
+                "retrieval_seconds": retrieval_seconds,
+                "reranker": reranker,
+                "reranking": ranking_metrics,
+                "images_sent": len(image_sources),
+                "text_sources": sum(s["evidence_type"] == "text" for s in selected),
+                "total_seconds": time.perf_counter() - started,
+                "model_digest": spec["ollama_digest"],
+                "citation_semantic_support": None,
+            },
+            "trace": trace,
+        }
+        result["trace"]["generator_profile"] = spec
+        atomic_json(self.root / f"output/unified/runs/{result['run_id']}.json", result)
+        return result

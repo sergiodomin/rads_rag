@@ -170,6 +170,13 @@ def test_unified_entry_uses_same_generator_for_a_plain_text_question(fused, monk
 
 def test_explicit_text_control_uses_same_vlm_without_image(fused, monkeypatch):
     rag, calls, _ = fused
+    retrieve = rag.engine._retrieve
+
+    def retrieve_bm25(*args, **options):
+        assert options["method"] == "bm25"
+        return retrieve(*args, **options)
+
+    monkeypatch.setattr(rag.engine, "_retrieve", retrieve_bm25)
     monkeypatch.setattr(
         module,
         "LocalReranker",
@@ -177,7 +184,8 @@ def test_explicit_text_control_uses_same_vlm_without_image(fused, monkeypatch):
             score=lambda q, s: ([0.9, 0.8, 0.7, 0.6], [{}] * 4, {"pairs": 4})
         ),
     )
-    result = rag.respond(request(modality="text"), {"modality": "text", "reason": "control"})
+    result = rag.respond(request(modality="text"), {"modality": "text", "reason": "control"},
+                         retrieval_method="bm25")
     assert result["metrics"]["model"] == "common-vlm" and result["metrics"]["images_sent"] == 0
     assert all("images" not in c[-1] for c in calls if isinstance(c, list))
 

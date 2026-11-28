@@ -86,16 +86,20 @@ def category_match(row, requested):
                for value in wanted for found in row.get("assessment_categories", []))
 
 
-def hybrid_search(query, vector, rows, matrix, categories, *, candidates=50, method="hybrid"):
+def hybrid_search(query, vector, rows, matrix, categories, *, candidates=50, method="hybrid",
+                  dense_rank=None):
     """RRF combina rangos; las filas de categorías solicitadas forman el primer grupo."""
     if method not in {"hybrid", "dense", "bm25"}:
         raise ValueError("Recuperador no disponible.")
     dense_scores = np.zeros(len(rows), dtype=np.float64)
     dense_order = []
     if method != "bm25":
-        positions, cosine = exact_search(vector, matrix, k=len(rows))
-        dense_scores[positions[0]] = cosine[0]
-        dense_order = positions[0]
+        if dense_rank is None:
+            positions, cosine = exact_search(vector, matrix, k=len(rows))
+            dense_order, scores = positions[0], cosine[0]
+        else:
+            dense_order, scores = dense_rank(vector, rows)
+        dense_scores[dense_order] = scores
     lexical = bm25_scores(query, [r.get("embedding_text", r["text"]) for r in rows])
     lexical_order = np.argsort(-lexical, kind="stable")
     fused = np.zeros(len(rows), dtype=np.float64)
@@ -143,7 +147,7 @@ def overview_comparison(question, categories):
 
 
 def comparison_search(queries, vectors, rows, matrix, categories, *, per_system=2,
-                      overview=False, method="hybrid"):
+                      overview=False, method="hybrid", dense_rank=None):
     """Recuperación independiente y equilibrada; no fabrica un documento comparativo."""
     scores = np.zeros(len(rows))
     lexical, fused = scores.copy(), scores.copy()
@@ -161,7 +165,8 @@ def comparison_search(queries, vectors, rows, matrix, categories, *, per_system=
             indices = introductions
         subset = [rows[i] for i in indices]
         ranked, cos, lex, rrf, exact = hybrid_search(
-            query, vectors.get(system), subset, matrix[indices], categories, method=method)
+            query, vectors.get(system), subset, None if matrix is None else matrix[indices],
+            categories, method=method, dense_rank=dense_rank)
         scores[indices], lexical[indices], fused[indices] = cos, lex, rrf
         for local, index in enumerate(indices):
             matches[index] = exact[local]
@@ -170,7 +175,8 @@ def comparison_search(queries, vectors, rows, matrix, categories, *, per_system=
             # Always keep one scope anchor, regardless of question phrasing.
             anchors, *_ = hybrid_search(query, vectors.get(system),
                                         [rows[i] for i in introductions],
-                                        matrix[introductions], categories, method=method)
+                                        None if matrix is None else matrix[introductions],
+                                        categories, method=method, dense_rank=dense_rank)
             if anchors:
                 anchor = introductions[anchors[0]]
                 selected.append(anchor)

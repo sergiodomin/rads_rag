@@ -24,6 +24,7 @@ data/evaluations/**
 !data/runs/.gitkeep
 output/
 tmp/
+/docs/PROJECT_TECHNICAL_AUDIT.md
 notebooks/*_executed.ipynb
 # Datos, credenciales y binarios: no redistribuirlos accidentalmente en otra ruta.
 *.pdf

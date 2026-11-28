@@ -198,7 +198,7 @@ class VisualRAG:
             "budget_method": "native_text_tokenizer_plus_conservative_image_reserve",
         }
 
-    def generate(self, spec, messages, *, response_format=None):
+    def generate(self, spec, messages, *, response_format=None, timeout_seconds=180):
         """Generador común para contexto textual, visual o combinado; sin gestionar el lock."""
         self.engine.release_encoder()
         settings = replace(
@@ -210,7 +210,7 @@ class VisualRAG:
             max_retries=0,
             no_cloud=True,
             think=None,
-            timeout_seconds=180,
+            timeout_seconds=min(180, timeout_seconds),
         )
         self.engine._phase = "visual_generating"
         with OllamaCloudClient(settings) as client:

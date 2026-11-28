@@ -31,7 +31,10 @@ from radiology_rag.retrieval.hybrid import normalize_question, overview_comparis
 from radiology_rag.retrieval.reranking import catalog as reranker_catalog
 from radiology_rag.retrieval.reranking import model_spec as reranker_spec
 
-CONDITIONS = {"retrieval_only", "no_context", "reference_context", "retrieved_context", "product"}
+COMMON_CONDITIONS = {"common_no_context", "common_reference_context", "common_text",
+                     "common_multimodal", "agentic_text", "agentic_multimodal"}
+CONDITIONS = {"retrieval_only", "no_context", "reference_context", "retrieved_context", "product",
+              *COMMON_CONDITIONS}
 NO_CONTEXT_PROMPT = """Responde en el idioma de la pregunta a partir de tu conocimiento previo.
 No se han proporcionado documentos. No inventes referencias a fuentes ni IDs de cita.
 Si no sabes la respuesta, dilo. Esto es un control experimental sin contexto documental,
@@ -105,6 +108,12 @@ def summarize(records):
                 "seconds": [],
                 "reviewed_references": 0,
                 "generation_calls": 0,
+                "llm_calls_total": 0,
+                "tool_calls_total": 0,
+                "prompt_tokens_total": 0,
+                "completion_tokens_total": 0,
+                "budget_exhausted": 0,
+                "invalid_actions": 0,
                 "abstentions": 0,
                 "truncated": 0,
                 "human_reviews": 0,
@@ -115,6 +124,13 @@ def summarize(records):
         arm["records"] += 1
         arm["errors"] += record["status"] == "error"
         arm["generation_calls"] += bool(record.get("generation_executed"))
+        metrics = record.get("metrics", {})
+        for target, key in (("llm_calls_total", "llm_calls"), ("tool_calls_total", "tool_calls"),
+                            ("prompt_tokens_total", "prompt_tokens"),
+                            ("completion_tokens_total", "completion_tokens"),
+                            ("budget_exhausted", "budget_exhausted"),
+                            ("invalid_actions", "invalid_actions")):
+            arm[target] += metrics.get(key) or 0
         arm["abstentions"] += bool(record.get("abstained"))
         arm["truncated"] += bool(record.get("truncated"))
         review = record.get("human_review")
@@ -191,6 +207,12 @@ class EvaluationLab:
                 "profile_sha256": sha256_file(profile_path),
                 "budget_format": entry["budget_format"],
             }
+        common = self.root / "data/catalog/vision_generator.v1.json"
+        if common.exists():
+            spec = json.loads(common.read_text(encoding="utf-8"))
+            result[spec["model"]] = {**spec, "profile": str(common.relative_to(self.root)),
+                                    "profile_sha256": sha256_file(common),
+                                    "budget_format": "qwen3_vl_common"}
         return result
 
     def metadata(self):
@@ -203,11 +225,16 @@ class EvaluationLab:
                     "model": name,
                     "digest": p.get("ollama_digest"),
                     "budget_format": p["budget_format"],
+                    "num_predict": p.get("num_predict", 512),
                 }
                 for name, p in self.generator_profiles().items()
             ],
             "encoders": list(self.engine.specs),
             "conditions": sorted(CONDITIONS),
+            "architectures": {"B0": "common_no_context", "B1": "common_reference_context",
+                              "B2": "common_text", "B3": "common_multimodal",
+                              "B4": ["agentic_text", "agentic_multimodal"]},
+            "comparison_strategies": ["equal_total", "architecture_specific"],
             "retrievers": ["hybrid", "dense", "bm25"],
             "rerankers": [
                 {"id": s["id"], "revision": s["revision"], "max_pair_tokens": s["max_pair_tokens"]}
@@ -311,7 +338,13 @@ class EvaluationLab:
             raise ValueError(
                 "Selecciona hasta dos generadores registrados con tokenizer preparado."
             )
-        calls = len(ids) * sum(c != "retrieval_only" for c in conditions) * len(models)
+        from radiology_rag.agents.contracts import Limits
+        limits = Limits.from_dict(config.get("agent_limits", {}))
+        strategy = config.get("comparison_strategy", "architecture_specific")
+        if strategy not in {"equal_total", "architecture_specific"}:
+            raise ValueError("Unknown resource comparison strategy")
+        calls = len(ids) * sum((limits.llm_calls if c.startswith("agentic_") else 1)
+                              for c in conditions if c != "retrieval_only") * len(models)
         if calls > 12:
             raise ValueError(
                 "Máximo 12 llamadas de generación por lote; reduce casos o condiciones."
@@ -352,6 +385,20 @@ class EvaluationLab:
         if reranker != "none":
             reranker_spec(self.root, reranker)
         output = config.get("num_predict", 512)
+        if set(conditions) & COMMON_CONDITIONS:
+            common_models = {name for name, p in profiles.items()
+                             if p["budget_format"] == "qwen3_vl_common"}
+            if set(models) != common_models or len(models) != 1:
+                raise ValueError("Common/agentic arms require the same registered common VLM")
+            if (retriever not in {"hybrid", "bm25"} or candidate_count != 20
+                    or context_policy != "parent"):
+                raise ValueError("Common arms require hybrid or BM25, 20 candidates and parent")
+            if temperature != 0 or output != profiles[models[0]]["num_predict"]:
+                raise ValueError("Common arms require temperature=0 and the common output budget")
+            if limits.context_tokens != profiles[models[0]]["num_ctx"]:
+                raise ValueError("Paired arms require the same context window")
+            if any(c not in COMMON_CONDITIONS and c != "retrieval_only" for c in conditions):
+                raise ValueError("Keep historical baseline and common-model batches separate")
         if (
             not isinstance(temperature, (int, float))
             or not math.isfinite(temperature)
@@ -373,6 +420,8 @@ class EvaluationLab:
             "temperature": temperature,
             "num_predict": output,
             "num_ctx": self.engine.settings.num_ctx,
+            "comparison_strategy": strategy,
+            "agent_limits": limits.__dict__,
         }
 
     def _native_metadata(self):
@@ -443,10 +492,12 @@ class EvaluationLab:
                             raise ValueError("Una referencia pertenece a otro XML.")
                 run_id = uuid.uuid4().hex
                 folder = self._run_path(run_id)
+                from radiology_rag.evaluation.agentic import snapshot_provenance
                 snapshot = {
                     "dataset": dataset,
                     "config": config,
                     "dataset_sha256": fingerprint(dataset),
+                    "agentic_provenance": snapshot_provenance(self.root),
                     "index_runs": self.engine.run_id,
                     "reranker_profile": (
                         reranker_spec(self.root, config["reranker"], verify=True)
@@ -567,6 +618,10 @@ class EvaluationLab:
         }
         try:
             sources, metrics = [], {}
+            if condition in COMMON_CONDITIONS:
+                from radiology_rag.evaluation.agentic import evaluate_common
+                record.update(evaluate_common(self, case, condition, config, reference))
+                return record
             if condition in {"retrieval_only", "retrieved_context", "product"}:
                 sources, metrics = self.engine._retrieve(
                     case["question"],

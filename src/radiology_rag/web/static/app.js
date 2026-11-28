@@ -4,6 +4,14 @@ const state = {commonGenerator: null, history: [], visualContext: "", busy: fals
 const phases = {loading_encoder: "Preparando el modelo local…", retrieving: "Buscando en los documentos…", reranking: "Seleccionando las fuentes con el reranker…", generating: "Redactando con las fuentes…"};
 phases.visual_retrieving = "Buscando una figura o tabla…";
 phases.visual_generating = "Analizando el contexto con el modelo común…";
+phases.agent_planning = "El agente está seleccionando su siguiente acción…";
+const scopeLabels = {
+  follow_up_unclear: "Falta concretar el hallazgo",
+  modality_unclear: "Falta concretar la modalidad",
+  personal_case: "Consulta sobre un caso personal",
+  scope_unclear: "Falta concretar el sistema",
+  scope_conflict: "El filtro no coincide con la pregunta",
+};
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -31,6 +39,7 @@ function showSources(sources, cited = [], selected = null) {
   state.cited = cited;
   $("source-count").textContent = String(sources.length);
   $("sources-list").replaceChildren();
+  $("toggle-sources").disabled = sources.length === 0;
   for (const source of sources) {
     const card = element("details", "source-card");
     card.id = `source-${source.id}`;
@@ -80,7 +89,7 @@ function showSources(sources, cited = [], selected = null) {
       card.classList.add("highlight");
     }
   }
-  toggleSources(true);
+  toggleSources(sources.length > 0);
   if (selected) requestAnimationFrame(() => $(`source-${selected}`)?.scrollIntoView({block: "nearest", behavior: "smooth"}));
 }
 
@@ -143,6 +152,7 @@ function updateMode() {
   $("model").disabled = search || state.busy || Boolean(state.commonGenerator);
   $("cloud-note").textContent = search ? "Búsqueda local de fragmentos; sin generación."
     : "El chat selecciona la evidencia y envía al mismo modelo el texto y las imágenes pertinentes.";
+  if ($("mode").value.includes("agent")) $("cloud-note").textContent = "Agente experimental: hasta 2 búsquedas, 4 herramientas y 5 llamadas al modelo. La comparación ejecuta primero el chat y después el agente, sin historial.";
   $("send").disabled = state.busy || !state.ready || (!search && !$("model").value);
 }
 
@@ -170,23 +180,96 @@ async function sendQuestion(event) {
   }, 2000);
   try {
     const search = $("mode").value === "search";
-    const data = await api(search ? "/api/search" : "/api/chat", {
+    const agentMode = $("mode").value === "agent";
+    const compareAgent = $("mode").value === "compare-agent";
+    const payload = {
       message: question, history: recentHistory(), encoder: $("encoder").value,
       collection: $("collection").value, model: $("model").value, system: $("system").value,
       reranker: $("reranker").value, visual_asset: $("visual-asset").value,
       visual_context: state.visualContext
-    });
+    };
+    if (agentMode) payload.history = state.history.filter(m => m.role === "user").slice(-6);
+    if (compareAgent) payload.history = [];
+    let baseline = null;
+    if (compareAgent) {
+      baseline = await api("/api/chat", payload);
+      const baselineBody = element("div", "answer-body");
+      baselineBody.append(element("h3", "", "RAG convencional"));
+      renderAnswer(baselineBody, baseline);
+      const sourcesButton = element("button", "subtle-button", "Ver fuentes del RAG");
+      sourcesButton.onclick = () => showSources(baseline.sources, baseline.cited_sources);
+      baselineBody.append(sourcesButton);
+      turn.append(baselineBody);
+    }
+    const data = await api(search ? "/api/search" : (agentMode || compareAgent) ? "/api/agent" : "/api/chat", payload);
     pending.remove();
     if (search) {
       data.answer = `He recuperado ${data.sources.length} fragmentos. Puedes consultar sus documentos y ubicaciones en el panel de fuentes.`;
       data.cited_sources = [];
     }
     const body = element("div", "answer-body");
+    if (compareAgent) body.append(element("h3", "", "Agentic RAG"));
     renderAnswer(body, data); turn.append(body);
+    if (data.termination_reason === "modality_unclear") {
+      const choices = element("div", "answer-footer");
+      for (const modality of ["Mamografía", "Ecografía", "Resonancia magnética", "Mamografía con contraste"]) {
+        const choice = element("button", "", modality);
+        choice.type = "button";
+        choice.onclick = () => {
+          $("question").value = `En ${modality.toLowerCase()} de mama: ${question}`;
+          $("question").focus();
+        };
+        choices.append(choice);
+      }
+      body.append(choices);
+    }
+    const scopeLabel = scopeLabels[data.abstention_reason] || scopeLabels[data.termination_reason];
+    if (data.answer_mode === "agentic_rag") {
+      const detail = element("details", "agent-trace");
+      const stepSummary = scopeLabel ? "Consulta detenida antes de buscar"
+        : `${data.iterations} recuperaciones · ${data.metrics.llm_calls} llamadas · fin: ${data.termination_reason}`;
+      detail.append(element("summary", "", `Agente · ${stepSummary}`));
+      const steps = element("ol");
+      if (data.trace?.follow_up_question) {
+        steps.append(element("li", "", `Consulta de seguimiento · ${data.trace.follow_up_question}`));
+      }
+      if (data.trace?.system_filter && data.trace.system_filter !== "all") {
+        steps.append(element("li", "", `Fuentes permitidas · ${data.trace.system_filter}`));
+      }
+      const modality = data.trace?.provenance?.breast_imaging_modality;
+      if (modality) steps.append(element("li", "", `Modalidad documental · ${modality}`));
+      for (const event of data.trace?.events || []) {
+        if (event.kind === "decision") steps.append(element("li", "", event.action === "tool"
+          ? `Eligió ${event.tool}${event.query ? ` · ${event.query}` : ""}`
+          : `Propuso ${event.action === "answer" ? "responder" : "abstenerse"}`));
+        if (event.kind === "tool") steps.append(element("li", "", event.error
+          ? `Herramienta rechazada o fallida · ${event.error}`
+          : `Herramienta ejecutada · ${event.new_evidence_ids?.length ?? 0} fuentes nuevas`));
+        if (event.kind === "answer_rejected") steps.append(element("li", "",
+          "El controlador pidió revisar una respuesta propuesta con evidencia parcial."));
+        if (event.kind === "initial_search_recovery") steps.append(element("li", "",
+          "El plan citó fragmentos que aún no existían. El controlador inició una búsqueda documental con tu pregunta."));
+        if (event.kind === "grounded_recovery") steps.append(element("li", "",
+          "El plan se bloqueó. El generador revisó las fuentes recuperadas para responder o abstenerse."));
+        if (event.kind === "scope_stop") steps.append(element("li", "",
+          "La consulta terminó en el control de alcance, antes de buscar o cargar modelos."));
+      }
+      detail.append(steps);
+      const technical = element("details");
+      technical.append(element("summary", "", "Traza técnica"));
+      technical.append(element("pre", "", JSON.stringify({run_id: data.run_id, queries: data.queries,
+        orchestrator: data.trace?.orchestrator, graph_nodes: data.trace?.graph_nodes,
+        recovery_reason: data.recovery_reason,
+        tools: data.tools_executed, evidence: data.evidence, sufficiency: data.sufficiency,
+        missing_information: data.missing_information, metrics: data.metrics,
+        comparison: baseline ? {baseline_metrics: baseline.metrics, strategy: "architecture_specific", same_query: true, same_generator: true} : null}, null, 2)));
+      detail.append(technical);
+      body.append(detail);
+    }
     const footer = element("div", "answer-footer");
     const seconds = data.metrics.total_seconds ?? data.metrics.retrieval_seconds + (data.metrics.latency_seconds || 0);
     footer.append(element("span", "", search ? "Búsqueda local · sin generación" : data.metrics.model));
-    footer.append(element("span", "", `${seconds.toFixed(1)} s · ${data.sources.length} fuentes`));
+    if (!scopeLabel) footer.append(element("span", "", `${seconds.toFixed(1)} s · ${data.sources.length} fuentes`));
     if (data.metrics.reranking?.pairs) footer.append(element("span", "badge", `Reranking · ${data.metrics.reranking.pairs} candidatos`));
     if (data.metrics.images_sent > 0) footer.append(element("span", "badge", "Lectura visual · sin revisión experta"));
     if (data.routing) footer.append(element("span", "badge", ({text: "Evidencia textual y tablas", image: "Imagen seleccionada automáticamente", combined: "Imagen y texto asociado", clarification: "Falta evidencia visual"})[data.routing.modality]));
@@ -194,27 +277,41 @@ async function sendQuestion(event) {
     if (data.abstained) {
       const labels = {
         insufficient_evidence: "Evidencia insuficiente",
+        time_budget: "Tiempo agotado · consulta incompleta",
+        tool_error: "Error de herramienta · consulta incompleta",
+        generation_failed: "Error de generación",
+        invalid_action_or_contract: "Acción del agente no válida",
+        invalid_tool_arguments: "Argumentos de herramienta no válidos",
+        planner_output_truncated: "Decisión del agente cortada por el límite de salida",
+        llm_budget: "Límite de llamadas alcanzado",
+        tool_budget: "Límite de herramientas alcanzado",
+        retrieval_budget: "Límite de búsquedas alcanzado",
+        token_budget: "Presupuesto de tokens agotado",
+        cancelled: "Consulta cancelada",
         invalid_or_missing_citations: "Respuesta descartada: citas no válidas",
         unsupported_anatomical_term: "Respuesta descartada: órgano sin respaldo",
         missing_comparison_sources: "Faltan citas de ambos sistemas",
         unverified_scope_fields: "Faltan campos de alcance verificados"
       };
-      footer.append(element("span", "badge", labels[data.abstention_reason] || "Evidencia insuficiente"));
+      footer.append(element("span", "badge", scopeLabel || labels[data.abstention_reason] || "Evidencia insuficiente"));
     }
     if (data.truncated) footer.append(element("span", "badge", "Salida recortada por el límite de generación"));
     if (data.answer_mode === "verified_scope_fields") footer.append(element("span", "badge", "Comparación estructurada de fuentes"));
     if (data.metrics.query_corrections?.length) {
       footer.append(element("span", "badge", `Consulta interpretada: ${data.metrics.normalized_question}`));
     }
-    const show = element("button", "", "Ver fuentes ↗");
-    show.type = "button";
-    show.addEventListener("click", () => showSources(data.sources, data.cited_sources));
+    if (data.sources.length) {
+      const show = element("button", "", "Ver fuentes ↗");
+      show.type = "button";
+      show.addEventListener("click", () => showSources(data.sources, data.cited_sources));
+      footer.append(show);
+    }
     const copy = element("button", "", "Copiar"); copy.type = "button";
     copy.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(data.answer); copy.textContent = "Copiado"; }
       catch { copy.textContent = "No se pudo copiar"; }
     });
-    footer.append(show, copy); turn.append(footer);
+    footer.append(copy); turn.append(footer);
     if (!search) { state.history.push({role: "user", content: question}, {role: "assistant", content: data.answer}); state.visualContext = data.routing?.context || ""; }
     showSources(data.sources, data.cited_sources);
   } catch (error) {
@@ -261,10 +358,10 @@ $("system").addEventListener("change", () => { state.history = []; state.visualC
 $("toggle-sources").addEventListener("click", () => toggleSources($("sources-panel").hidden));
 $("close-sources").addEventListener("click", () => toggleSources(false));
 $("new-chat").addEventListener("click", () => {
-  state.history = []; state.visualContext = ""; state.sources = []; state.cited = [];
-  $("messages").replaceChildren(); $("sources-list").replaceChildren();
-  $("source-count").textContent = "0"; $("welcome").hidden = false;
-  $("question").value = ""; toggleSources(false); $("question").focus();
+  state.history = []; state.visualContext = "";
+  $("messages").replaceChildren(); showSources([]);
+  $("welcome").hidden = false;
+  $("question").value = ""; $("question").focus();
 });
 document.querySelectorAll("[data-question]").forEach(button => button.addEventListener("click", () => {
   $("question").value = button.dataset.question; $("question").focus();

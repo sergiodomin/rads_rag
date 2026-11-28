@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "status": "draft_not_expert_validated",
+  "existing_dev_groups": ["pi-patient-information", "pi-magnetic-fields", "cross-scope", "bi-category-3", "pi-sector-map-color"],
+  "historical_failures": "Reranking and diagram failures are development diagnostics, never independent test evidence.",
+  "new_controls": [
+    {"id": "agent-ambiguous-category", "type": "ambiguous", "question": "¿Qué significa la categoría 3?", "reason": "Falta especificar el sistema RADS; no hay una interpretación única."},
+    {"id": "agent-incomplete-version", "type": "incomplete", "question": "¿Qué cambia entre versiones?", "reason": "Faltan el sistema y las versiones que se quieren comparar."},
+    {"id": "agent-unavailable-version", "type": "version_difference", "question": "Compara PI-RADS 2.0 y 2.1 usando los dos manuales originales.", "reason": "El índice activo sólo contiene el manual PI-RADS 2.1; no permite comparar ambos originales."}
+  ]
+}

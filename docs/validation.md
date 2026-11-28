@@ -1,12 +1,21 @@
 # Validación técnica y límites
 
-Estado: **2026-11-15**, experimental y sin validación clínica.
+Estado: **2026-11-27**, experimental y sin validación clínica.
 
 ## Comprobaciones de software
 
-La suite comprende **195 pruebas** de configuración, procedencia, segmentación,
+La suite comprende **241 pruebas** de configuración, procedencia, segmentación,
 recuperación, fusión, reranking, presupuesto, contratos HTTP y validación de citas.
 Se comprueban también Ruff, sintaxis JavaScript y archivos publicables.
+Phase 1 añade pruebas de herramientas, contratos, bucle, límites, abstención,
+inyecciones de instrucciones, locks, API y evaluación mediante fixtures sin GPU.
+Los notebooks 04–06 se ejecutaron en kernels nuevos con inferencia real desactivada.
+No se ha ejecutado un benchmark agéntico nativo. [Informe y alcance](AGENTIC_RAG_PHASE_1_REPORT.md).
+Una ejecución nativa fallida motivó la regresión de filtros: las consultas incompatibles
+se rechazan antes de cargar modelos, y el agente recibe una indicación segura para
+corregir argumentos. Timeouts y errores técnicos se presentan como consulta incompleta,
+no como ausencia de documentación. El control BM25 local con filtro correcto recuperó
+cuatro fuentes de ambos sistemas sin GPU; no mide la latencia del pipeline denso completo.
 
 ```powershell
 uv run ruff check src tests scripts

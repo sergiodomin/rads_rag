@@ -1,6 +1,6 @@
 # Roadmap: producto y laboratorio RAG
 
-Actualizado: 2026-11-15.
+Actualizado: 2026-11-26.
 
 ## Objetivos
 
@@ -23,13 +23,14 @@ presentan como propuestas, no como capacidades implementadas.
 | Segmentación | PI-RADS: fija y estructural; BI-RADS: secciones, filas y notas |
 | Embeddings | E5 multilingual base y Qwen3 Embedding 0.6B, con revisiones fijadas |
 | Recuperación | Coseno + BM25, RRF, filtros y coincidencias de categorías tabulares |
-| Almacenamiento | JSONL + NumPy; migración a pgvector aplazada |
+| Almacenamiento | Qdrant persistente local o servidor en loopback para vectores; JSONL verificado para BM25 y citas. NumPy como baseline de reproducción |
 | Generación | Qwen3-VL 2B Instruct como generador común; Qwen3 4B conservado como baseline del laboratorio |
 | Comparación general | Generación con el contexto común; campos verificados sin LLM conservados en el baseline |
 | Interfaz | Chat local, selección de fuentes, citas y apertura de documentos |
 | Evaluación | Pruebas de software y regresiones; piloto PI-RADS pequeño, con revisión humana pendiente |
-| Figuras | Registradas, sin interpretación visual integrada |
-| Notebooks | 00–03 implementados; etapas experimentales posteriores pendientes |
+| Figuras | Cuatro regiones registradas; PNG al VLM común, lectura sin validación experta |
+| Agente | Phase 1 documental implementada; selección JSON, iteración y límites; calidad nativa pendiente |
+| Notebooks | 00–03 RAG; 04–06 herramientas, agente y evaluación con fixtures |
 
 La comparación estructurada y la respuesta generativa son métodos diferentes y
 deben identificarse y evaluarse por separado. Una prueba de software superada o
@@ -61,7 +62,28 @@ Cada ejecución debe permitir identificar corpus, modelos, configuración y cód
 Los experimentos del laboratorio sólo pasan a Consulta después de revisar sus
 resultados y limitaciones.
 
-## Orden de trabajo
+## Evolución RADS-Agent
+
+Se conserva el programa original de investigación de las secciones siguientes.
+La fase 2 sustituye directamente el controlador por LangGraph. Las fases 3–7
+siguen como propuestas.
+
+| Fase | Dependencias | Hipótesis | Criterio de aceptación |
+|---|---|---|---|
+| 1 · Agentic RAG desde cero | RAG y generador común existentes | Una segunda búsqueda dirigida aumenta cobertura en consultas compuestas, con coste medible | Selección dinámica, herramientas y contratos cerrados, estados/IDs estables, límites, abstención, API/UI, lab y notebooks; tests sin GPU. Implementada y probada con mocks; benchmark nativo pendiente |
+| 2 · Orquestación con LangGraph | Contratos y escenarios de Phase 1 fijados | Un grafo explícito facilita seguir las transiciones | LangGraph reemplaza el bucle del agente. Las pruebas cubren búsqueda iterativa, recuperación y abstención. El tool calling nativo queda como experimento futuro |
+| 3 · Conocimiento radiológico estructurado | Procedencia y revisión de un subconjunto | Conceptos, criterios, tablas y excepciones explícitos permiten auditar aplicabilidad | Subconjunto PI-RADS versionado con fuente, modalidad, aplicabilidad y estado de revisión; JATS como referencia de estructura, sin elevar BI-RADS secundario a norma |
+| 4 · Knowledge Graph y GraphRAG | Representación revisable de Phase 3 | Relaciones y dependencias ayudan a preguntas relacionales/versionadas | Grafo trazable y comparación recuperación convencional, KG e híbrida. Diferenciar KG, KG-RAG, GraphRAG y grafo de ejecución |
+| 5 · Motor de reglas RADS | Criterios y excepciones versionados de Phase 3 | Reglas deterministas facilitan identificar datos faltantes e incompatibilidades | Esquemas tipados, reglas activadas con fuentes, cobertura de límites/excepciones/combinaciones; sin clasificación de pacientes reales |
+| 6 · Auditor experimental de categorías | Reglas cubiertas y casos sintéticos independientes | Contrastar una categoría propuesta con criterios explícitos localiza inconsistencias | Auditoría sintética trazable, abstención por datos/reglas insuficientes y validación independiente; revisión experta cuando exista |
+| 7 · Experimentos avanzados | Baselines y límites medidos de fases anteriores | Multiagente, verificación, neuro-simbólico, modelos mayores y CAG aportan ventajas sólo en tareas concretas | Comparaciones controladas de calidad/eficiencia/robustez; caché comprobada, ampliación multi-RADS con versiones y derechos; ninguna mejora asumida |
+
+Phase 1: [diseño y ejecución](agentic_rag.md), [protocolo experimental](agentic_rag_evaluation.md)
+y [resultado de implementación](AGENTIC_RAG_PHASE_1_REPORT.md).
+El grafo de ejecución corresponde a la fase 2. Los grafos de conocimiento y las
+reglas clínicas pertenecen a fases posteriores.
+
+## Líneas originales de investigación
 
 | Prioridad | Etapa | Entregable principal |
 |---|---|---|
@@ -254,6 +276,11 @@ un generador que interpreta mal la evidencia.
 
 ## 6. Recuperación iterativa / agentic RAG
 
+**Estado:** núcleo documental implementado en Phase 1; la hipótesis de mejora
+continúa pendiente de evaluación con modelos nativos y referencias revisadas.
+La falta de información se devuelve como abstención con requisitos pendientes;
+no se incorpora automáticamente la respuesta del usuario a una ejecución anterior.
+
 **Hipótesis:** decidir cuándo recuperar más o pedir aclaración mejora preguntas
 compuestas y conversaciones frente a un único paso de recuperación.
 
@@ -288,9 +315,9 @@ ni llamadas innecesarias; abstención y límites de herramientas comprobados.
 
 ## Decisiones aplazadas y control de alcance
 
-- PostgreSQL/pgvector y servicios vectoriales: aplazados; no condicionan los
-  experimentos iniciales. Reabrir la decisión al necesitar volumen, filtros,
-  actualizaciones o concurrencia que justifiquen la migración.
+- PostgreSQL/pgvector: aplazado. Qdrant permite probar un almacén persistente con
+  los embeddings actuales. Medir recuperación y tiempos antes de probar ANN,
+  cambios de ranking o migrar la búsqueda léxica.
 - Más familias RADS: incorporar con versión, derechos, procesamiento y evaluación
   propios cuando el experimento lo requiera. El manual oficial BI-RADS sigue pendiente.
 - Fine-tuning, múltiples frameworks y despliegue público: evaluar cuando exista
@@ -327,6 +354,7 @@ Documentación del proyecto: [arquitectura](architecture.md), [chat](chat.md),
 
 ## Próximo entregable
 
-**Laboratorio v1:** conjunto de evaluación revisable, controles con evidencia correcta,
-comparación inicial de generadores e interfaz para inspeccionar recuperación y contexto.
-Reranking, multimodalidad, CAG y grafos quedan ordenados detrás de ese baseline.
+**Validación de Phase 1:** revisar las trazas de desarrollo y ejecutar, de forma
+explícita y acotada, pares B2/B4-text o B3/B4-multimodal. Mantener el mismo generador,
+encoder, corpus, reranker y presupuesto por estrategia; registrar también fallos.
+No avanzar a frameworks o grafos suponiendo una mejora no medida.

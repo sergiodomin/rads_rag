@@ -7,7 +7,7 @@
   <title>Radiology Lab · Chat documental</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/app.css">
-  <script src="/app.js" defer></script>
+  <script src="/app.js?v=6" defer></script>
 </head>
 <body>
   <aside class="sidebar" aria-label="Configuración">
@@ -19,7 +19,7 @@
     <div id="document-links"></div>
     <div class="settings">
       <label for="system">Fuentes de consulta</label><select id="system"><option value="all">Todas las fuentes</option></select>
-      <label for="mode">Modo</label><select id="mode"><option value="chat">Chat · selección automática</option><option value="search">Sólo buscar fragmentos</option></select>
+      <label for="mode">Modo</label><select id="mode"><option value="chat">Chat · selección automática</option><option value="search">Sólo buscar fragmentos</option><option value="agent">Agentic RAG · experimental</option><option value="compare-agent">Comparar chat y agente · secuencial</option></select>
       <label for="visual-asset" hidden>Figura o tabla</label><select id="visual-asset" hidden><option value="">Selección automática</option></select>
       <p id="visual-info" class="settings-note" hidden></p>
       <label for="model">Generador común <span class="cloud-label">GEN</span></label><select id="model" aria-describedby="provider-message"><option value="">Comprobando modelos…</option></select>
@@ -31,7 +31,7 @@
     <div class="sidebar-bottom"><span class="runtime-dot"></span><span>Embeddings locales · CUDA</span><p>Laboratorio educativo<br>Texto y referencias del manual</p></div>
   </aside>
   <main>
-    <header class="topbar"><div><span class="breadcrumb">Biblioteca <span>/</span></span> <strong>Chat documental</strong></div><div class="header-actions"><span id="connection" class="connection">Conectando…</span><button id="toggle-sources" class="subtle-button" type="button" aria-expanded="false" aria-controls="sources-panel">Fuentes <span id="source-count">0</span></button></div></header>
+    <header class="topbar"><div><span class="breadcrumb">Biblioteca <span>/</span></span> <strong>Chat documental</strong></div><div class="header-actions"><span id="connection" class="connection">Conectando…</span><button id="toggle-sources" class="subtle-button" type="button" aria-expanded="false" aria-controls="sources-panel" disabled>Fuentes <span id="source-count">0</span></button></div></header>
     <div class="workspace">
       <section class="conversation" aria-label="Conversación">
         <div id="welcome" class="welcome">
@@ -60,7 +60,7 @@
         <div class="sources-heading"><div><span class="eyebrow">EVIDENCIA DOCUMENTAL</span><h2>Fuentes recuperadas</h2></div><button id="close-sources" type="button" class="icon-button" aria-label="Cerrar fuentes">×</button></div>
         <p class="sources-intro">Fragmentos del contexto de esta respuesta. Abre el PDF para revisar la página completa.</p>
         <div id="sources-list"></div>
-        <p class="sources-note">Las referencias localizan texto; no validan por sí solas todas las afirmaciones. Las figuras no están interpretadas.</p>
+        <p class="sources-note">Las referencias localizan evidencia; no validan por sí solas todas las afirmaciones. La lectura visual es experimental y no está revisada por expertos.</p>
       </aside>
     </div>
   </main>

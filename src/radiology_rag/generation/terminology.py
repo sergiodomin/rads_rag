@@ -10,6 +10,7 @@ ANATOMY = {
     "breast": {"es": "mama", "forms": ("breast", "breasts", "mama", "mamario", "mamaria")},
     "penis": {"es": "pene", "forms": ("penis", "pene")},
 }
+DOCUMENT_ORGANS = {"BI-RADS": "breast", "PI-RADS": "prostate"}
 
 
 def mentioned_anatomy(text):
@@ -18,9 +19,15 @@ def mentioned_anatomy(text):
 
 
 def source_glossary(sources):
-    return [{"source_id": source["id"], "term": term, "es": ANATOMY[term]["es"]}
-            for source in sources for term in sorted(mentioned_anatomy(
-                source.get("document", "") + "\n" + source.get("text", "")))]
+    glossary = []
+    for source in sources:
+        terms = mentioned_anatomy(source.get("document", "") + "\n" + source.get("text", ""))
+        organ = DOCUMENT_ORGANS.get(source.get("system"))
+        if organ:
+            terms.add(organ)
+        for term in sorted(terms):
+            glossary.append({"source_id": source["id"], "term": term, "es": ANATOMY[term]["es"]})
+    return glossary
 
 
 def unsupported_anatomy(answer, sources):

@@ -1,5 +1,6 @@
 import argparse
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 import httpx
@@ -32,6 +33,11 @@ def main():
     chat = sub.add_parser("chat", help="Abre el chat RAG local con el índice del paso 03")
     chat.add_argument("--port", type=int, default=8765)
     chat.add_argument("--open", action="store_true", dest="open_browser")
+    chat.add_argument("--vector-store", choices=["numpy", "qdrant", "qdrant-server"],
+                      default="numpy")
+    qdrant_import = sub.add_parser(
+        "qdrant-import", help="Importa a Qdrant los vectores verificados del paso 03")
+    qdrant_import.add_argument("--server", action="store_true")
     args = parser.parse_args()
     root = project_root()
     catalog = load_catalog(root / "data/catalog/documents.v1.json")
@@ -76,10 +82,24 @@ def main():
                 print(f"{doc['id']}: SHA-256 verificado")
             if not found:
                 raise ValueError("No hay documentos locales para verificar.")
+        elif args.command == "qdrant-import":
+            from radiology_rag.chat import ChatEngine
+            from radiology_rag.retrieval.qdrant import LOCAL_PATH, QdrantStore, collection_name
+
+            index = ChatEngine(root, Settings.from_env(root / ".env"))
+            with QdrantStore(None if args.server else root / LOCAL_PATH) as store:
+                for (encoder, segmentation), (rows, matrix) in index.collections.items():
+                    name = collection_name(index.run_id, encoder, segmentation)
+                    store.upload(name, rows, matrix, index.documents)
+                    print(f"{encoder}/{segmentation}: {len(rows)} vectores en {name}")
         elif args.command == "chat":
+            from radiology_rag.retrieval.qdrant import LOCAL_PATH, QdrantStore
             from radiology_rag.web.server import serve
 
-            serve(root, port=args.port, open_browser=args.open_browser)
+            storage = (nullcontext() if args.vector_store == "numpy" else
+                       QdrantStore(root / LOCAL_PATH if args.vector_store == "qdrant" else None))
+            with storage as store:
+                serve(root, port=args.port, open_browser=args.open_browser, vector_store=store)
         else:
             settings = Settings.from_env(root / ".env")
             if args.command == "check-config":

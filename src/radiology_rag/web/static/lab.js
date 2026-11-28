@@ -4,6 +4,7 @@ const selected = new Set();
 let metadata, activeCase, running = false, timer;
 const labels = {retrieval_only: "Sólo recuperación", no_context: "Sin contexto",
   reference_context: "Contexto de referencia", retrieved_context: "RAG generativo", product: "Baseline textual"};
+Object.assign(labels, {common_no_context: "B0 · común sin contexto", common_reference_context: "B1 · común con referencia draft", common_text: "B2 · común textual", common_multimodal: "B3 · común multimodal", agentic_text: "B4 · agente textual", agentic_multimodal: "B4 · agente multimodal"});
 function node(tag, text, className) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -57,7 +58,7 @@ function showReference(c) {
   $("reference-reviewed").checked = c.review_status === "reviewed";
 }
 function count() {
-  const generation = checked("condition").filter(c => c !== "retrieval_only").length;
+  const generation = checked("condition").filter(c => c !== "retrieval_only").reduce((n,c) => n + (c.startsWith("agentic_") ? 5 : 1), 0);
   const calls = selected.size * generation * checked("model").length;
   $("selection-count").textContent = `${selected.size} casos seleccionados (incluidos otros filtros)`;
   $("call-count").textContent = `Hasta ${calls} llamadas al LLM. BM25 no carga embeddings. Los lotes comparten exclusión con el chat.`;
@@ -190,11 +191,22 @@ async function initialize() {
 $("split").onchange = renderCases; $("language").onchange = renderCases;
 $("select-visible").onclick = () => { metadata.dataset.cases.filter(c => c.split === $("split").value && ($("language").value === "all" || c.language === $("language").value)).forEach(c => selected.add(c.id)); renderCases(); };
 $("clear-selection").onclick = () => { selected.clear(); renderCases(); };
-document.querySelectorAll('input[name="condition"]').forEach(el => el.onchange = count);
+document.querySelectorAll('input[name="condition"]').forEach(el => el.onchange = () => {
+  if (el.checked && (el.value.startsWith("common_") || el.value.startsWith("agentic_"))) {
+    const common = metadata.generators.find(g => g.budget_format === "qwen3_vl_common");
+    if (common) {
+      document.querySelectorAll('input[name="model"]').forEach(input => {input.checked = input.value === common.model;});
+      $("output-tokens").value = common.num_predict;
+      $("temperature").value = 0; $("retriever").value = "hybrid";
+      $("candidate-count").value = "20"; $("context-policy").value = "parent";
+    }
+  }
+  count();
+});
 $("start").onclick = async () => {
   message(); running = true; count();
   try {
-    const state = await api("/api/lab/start", {case_ids: [...selected], conditions: checked("condition"), models: checked("model"), encoder: $("encoder").value, retriever: $("retriever").value, collection: $("collection").value, temperature: Number($("temperature").value), num_predict: Number($("output-tokens").value), reranker: $("reranker").value, candidate_count: Number($("candidate-count").value), context_policy: $("context-policy").value});
+    const state = await api("/api/lab/start", {comparison_strategy: $("comparison-strategy").value, case_ids: [...selected], conditions: checked("condition"), models: checked("model"), encoder: $("encoder").value, retriever: $("retriever").value, collection: $("collection").value, temperature: Number($("temperature").value), num_predict: Number($("output-tokens").value), reranker: $("reranker").value, candidate_count: Number($("candidate-count").value), context_policy: $("context-policy").value});
     await refreshRuns(); $("run-a").value = state.run_id; await poll();
   } catch (error) { running = false; count(); message(error.message); }
 };

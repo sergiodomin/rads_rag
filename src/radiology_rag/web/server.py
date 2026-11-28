@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from radiology_rag.agents.local import AgentService
 from radiology_rag.chat import BusyError, ChatEngine
 from radiology_rag.config import Settings
 from radiology_rag.evaluation.lab import EvaluationLab
@@ -23,6 +24,7 @@ def build_server(engine, port=8765, lab=None):
     lab = lab or EvaluationLab(engine)
     visual = VisualRAG(engine)
     chat = UnifiedChat(engine, visual)
+    agent = AgentService(engine)
     class Handler(BaseHTTPRequestHandler):
         server_version = "RadiologyLab"
 
@@ -134,7 +136,8 @@ def build_server(engine, port=8765, lab=None):
                                "/api/lab/cancel": lambda _: lab.cancel(),
                                "/api/lab/reference-review": lab.review_case,
                                "/api/lab/result-review": lab.review_record}
-                if path not in {"/api/chat", "/api/search", "/api/visual/chat", *lab_actions}:
+                if path not in {"/api/chat", "/api/search", "/api/agent",
+                                "/api/visual/chat", *lab_actions}:
                     self._json(404, {"error": "Ruta no encontrada."})
                     return
                 if self.headers.get_content_type() != "application/json":
@@ -143,7 +146,8 @@ def build_server(engine, port=8765, lab=None):
                 payload = json.loads(raw.decode("utf-8"))
                 if not isinstance(payload, dict):
                     raise ValueError("Se requiere un objeto JSON.")
-                result = (visual.respond(payload) if path == "/api/visual/chat" else
+                result = (agent.respond(payload) if path == "/api/agent" else
+                          visual.respond(payload) if path == "/api/visual/chat" else
                           lab_actions[path](payload) if path in lab_actions
                           else engine.respond(payload, search_only=True) if path == "/api/search"
                           else chat.respond(payload))
@@ -168,7 +172,7 @@ def build_server(engine, port=8765, lab=None):
     return server
 
 
-def serve(root, *, port=8765, open_browser=False):
+def serve(root, *, port=8765, open_browser=False, vector_store=None):
     for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ[name] = "2"
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -176,7 +180,7 @@ def serve(root, *, port=8765, open_browser=False):
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     settings = Settings.from_env(root / ".env")
     ensure_local_runtime(root, settings)
-    engine = ChatEngine(root, settings)
+    engine = ChatEngine(root, settings, vector_store=vector_store)
     engine.refresh_models()
     server = build_server(engine, port)
     address = f"http://127.0.0.1:{server.server_address[1]}"

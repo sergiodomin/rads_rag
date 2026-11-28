@@ -27,6 +27,7 @@ from radiology_rag.retrieval.hybrid import (
     overview_comparison,
     query_intent,
 )
+from radiology_rag.retrieval.qdrant import collection_name
 from radiology_rag.retrieval.reranking import (
     LocalReranker,
     chat_config,
@@ -74,6 +75,23 @@ a una respuesta parcial: {NO_EVIDENCE}"""
 
 class BusyError(RuntimeError):
     pass
+
+
+class RetrievalScopeError(ValueError):
+    """Request/filter incompatibility; detect before loading inference resources."""
+
+
+def validate_retrieval_scope(question, system):
+    if not isinstance(system, str) or system not in {"all", "PI-RADS", "BI-RADS"}:
+        raise RetrievalScopeError("Sistema documental no disponible.")
+    normalized, corrections = normalize_question(question)
+    named_systems, categories = query_intent(normalized)
+    if len(named_systems) > 1 and system != "all":
+        raise RetrievalScopeError("Selecciona todas las fuentes para comparar ambos sistemas.")
+    if len(named_systems) == 1 and system != "all" and system not in named_systems:
+        raise RetrievalScopeError(
+            "La pregunta menciona otro sistema; cambia el filtro de fuentes.")
+    return normalized, corrections, named_systems, categories
 
 
 def validate_request(payload):
@@ -158,8 +176,9 @@ def check_citations(answer, sources):
 
 
 class ChatEngine:
-    def __init__(self, root: Path, settings: Settings):
+    def __init__(self, root: Path, settings: Settings, *, vector_store=None):
         self.root, self.settings = root, settings
+        self.vector_store = vector_store
         self.chat_retrieval = chat_config(root)
         self._lock = threading.Lock()
         self._encoder = None
@@ -180,6 +199,12 @@ class ChatEngine:
             doc = next(d for d in catalog["documents"] if d["id"] == identifier)
             self._load_document_index(doc, runs)
         self.run_id = "+".join(runs)
+        if self.vector_store is not None:
+            for (model_id, name), (rows, _) in self.collections.items():
+                namespace = collection_name(self.run_id, model_id, name)
+                self.vector_store.verify(namespace, self.specs[model_id]["dimension"], len(rows))
+                for position, row in enumerate(rows):
+                    row["_qdrant_id"] = position
 
     def _load_document_index(self, document, runs):
         root = self.root
@@ -198,6 +223,8 @@ class ChatEngine:
             raise ValueError("El índice y el informe corresponden a experimentos distintos.")
         for directory, manifest in ((run, report), (index, index_manifest)):
             for name, digest in manifest["artifact_sha256"].items():
+                if self.vector_store is not None and Path(name).name == "embeddings.npy":
+                    continue
                 if sha256_file(within(directory, name)) != digest:
                     raise ValueError("Un artefacto de recuperación ha cambiado.")
         if sha256_file(within(root, document["local_path"])) != report["inputs"][
@@ -224,11 +251,13 @@ class ChatEngine:
             for name in report["inputs"]["collections"]:
                 folder = index / model_id / name
                 rows = read_jsonl(folder / "passages.jsonl")
-                matrix = np.load(folder / "embeddings.npy", allow_pickle=False)
-                if (matrix.shape != (len(rows), spec["dimension"])
-                        or not np.isfinite(matrix).all()
-                        or not np.allclose(np.linalg.norm(matrix, axis=1), 1, atol=2e-5)):
-                    raise ValueError("Matriz de recuperación no válida.")
+                matrix = None
+                if self.vector_store is None:
+                    matrix = np.load(folder / "embeddings.npy", allow_pickle=False)
+                    if (matrix.shape != (len(rows), spec["dimension"])
+                            or not np.isfinite(matrix).all()
+                            or not np.allclose(np.linalg.norm(matrix, axis=1), 1, atol=2e-5)):
+                        raise ValueError("Matriz de recuperación no válida.")
                 for row in rows:
                     if row["document_id"] != document["id"]:
                         raise ValueError("Pasaje atribuido a otro documento.")
@@ -238,7 +267,9 @@ class ChatEngine:
                 key = model_id, name
                 if key in self.collections:
                     previous, vectors = self.collections[key]
-                    rows, matrix = previous + rows, np.concatenate([vectors, matrix])
+                    rows = previous + rows
+                    if matrix is not None:
+                        matrix = np.concatenate([vectors, matrix])
                 self.collections[key] = rows, matrix
 
     def refresh_models(self):
@@ -285,6 +316,8 @@ class ChatEngine:
                                      and self.models and not self.provider_error),
             "provider_error": self.provider_error, "phase": self._phase,
             "loaded_encoder": self._encoder_id,
+            "vector_backend": "qdrant" if getattr(self, "vector_store", None) else "numpy",
+            "qdrant_mode": getattr(getattr(self, "vector_store", None), "mode", None),
             "chat_retrieval": getattr(self, "chat_retrieval", {"reranker": "none"}),
             "rerankers": [{"id": s["id"]} for s in reranker_catalog(self.root)],
             "collections": {name: len(rows) for (mid, name), (rows, _) in
@@ -324,23 +357,28 @@ class ChatEngine:
 
     def _retrieve(self, question, history, encoder_id, collection, system="PI-RADS", *,
                   method="hybrid", include_trace=False, candidate_count=None,
-                  reranker="none", context_policy="parent"):
+                  reranker="none", context_policy="parent", row_filter=None):
         started = time.perf_counter()
         if (candidate_count is not None and candidate_count not in {20, 40}
                 or context_policy not in {"parent", "chunk"}):
             raise ValueError("Pool de candidatos o política de contexto no válidos.")
+        normalized, corrections, named_systems, categories = validate_retrieval_scope(
+            question, system)
+        comparison = len(named_systems) > 1
+        overview = comparison and overview_comparison(normalized, categories)
+        rows, matrix = self.collections[encoder_id, collection]
+        selected = [i for i, row in enumerate(rows)
+                    if (system == "all" or row.get("system", "PI-RADS") == system)
+                    and (row_filter is None or row_filter(row))]
+        if not selected:
+            if row_filter is not None:
+                return [], {"normalized_question": normalized, "retrieval_method": method,
+                            "retrieval_seconds": time.perf_counter() - started}
+            raise ValueError("No hay pasajes para el sistema seleccionado.")
         encoder = self._load_encoder(encoder_id) if method != "bm25" else None
         has_dense_scores = encoder is not None
         spec = self.specs[encoder_id]
         prefix = spec["query_prefix"]
-        normalized, corrections = normalize_question(question)
-        named_systems, categories = query_intent(normalized)
-        comparison = len(named_systems) > 1
-        overview = comparison and overview_comparison(normalized, categories)
-        if comparison and system != "all":
-            raise ValueError("Selecciona todas las fuentes para comparar ambos sistemas.")
-        if len(named_systems) == 1 and system != "all" and system not in named_systems:
-            raise ValueError("La pregunta menciona otro sistema; cambia el filtro de fuentes.")
         query = normalized
 
         def fits(text):
@@ -358,12 +396,17 @@ class ChatEngine:
             if fits(candidate):
                 query, history_used = candidate, True
         self._phase = "retrieving"
-        rows, matrix = self.collections[encoder_id, collection]
-        selected = [i for i, row in enumerate(rows)
-                    if system == "all" or row.get("system", "PI-RADS") == system]
-        if not selected:
-            raise ValueError("No hay pasajes para el sistema seleccionado.")
-        rows, matrix = [rows[i] for i in selected], matrix[selected]
+        rows = [rows[i] for i in selected]
+        if matrix is not None:
+            matrix = matrix[selected]
+        store = getattr(self, "vector_store", None)
+        dense_rank = None
+        if store is not None:
+            namespace = collection_name(self.run_id, encoder_id, collection)
+
+            def dense_rank(vector, subset):
+                return store.rank(namespace, vector, subset)
+
         query_plan = {}
         if comparison:
             query_plan = comparison_queries(normalized, named_systems, categories)
@@ -374,11 +417,11 @@ class ChatEngine:
                         for name, text in query_plan.items()} if encoder is not None else {})
             positions, scores, lexical, fused, matches = comparison_search(
                 query_plan, vectors, rows, matrix, categories, overview=overview, method=method,
-                per_system=candidate_count // 2 if candidate_count else 2)
+                per_system=candidate_count // 2 if candidate_count else 2, dense_rank=dense_rank)
         else:
             vector = encoder.encode([prefix + query]) if encoder is not None else None
             positions, scores, lexical, fused, matches = hybrid_search(
-                normalized, vector, rows, matrix, categories, method=method)
+                normalized, vector, rows, matrix, categories, method=method, dense_rank=dense_rank)
         if candidate_count:
             positions = positions[:candidate_count]
         candidates = []
@@ -474,6 +517,7 @@ class ChatEngine:
                          "query_plan": query_plan,
                          "exact_category_available": any(matches),
                          "retrieval_method": method,
+                         "vector_backend": "qdrant" if store else "numpy",
                          "candidate_retrieval_seconds": candidate_seconds,
                          "reranker": reranker, "reranking": rerank_metrics,
                          "context_policy": context_policy,

@@ -20,11 +20,13 @@ flowchart TB
         CHUNKS["Chunks y procedencia · JSONL<br/>PI-RADS: 512 tokens E5 o estructural<br/>BI-RADS: secciones y filas estructuradas"]
         EMB["Encoders y sus tokenizers<br/>Qwen3 Embedding 0.6B · 1024 dimensiones · predeterminado<br/>multilingual-E5-base · 768 dimensiones · alternativa"]
         INDEX["Índices separados por encoder y segmentación<br/>vectores normalizados NumPy + pasajes JSONL"]
+        QDRANT["Qdrant persistente local<br/>vectores y metadatos importados del paso 03"]
         REGIONS["Regiones PDF registradas · PDFium<br/>4 recortes PNG + página completa<br/>bbox, leyenda, identidad y hashes"]
         VISINDEX["Índice de regiones<br/>títulos, términos asociados y texto disponible"]
         PI --> PDF --> CHUNKS
         BI --> JATS --> CHUNKS
         CHUNKS --> EMB --> INDEX
+        INDEX -->|"importación opcional"| QDRANT
         PI --> REGIONS
         BI --> REGIONS
         REGIONS --> VISINDEX
@@ -55,7 +57,8 @@ flowchart TB
     end
 
     UI -->|"recuperar textos y tablas"| SEARCH
-    INDEX --> SEARCH
+    INDEX -->|"BM25 y citas · NumPy como baseline denso"| SEARCH
+    QDRANT -->|"ranking denso por coseno"| SEARCH
     UI -->|"recuperar figuras"| VSEARCH
     UI -.->|"pregunta e historial"| VLM
     VISINDEX --> VSEARCH
@@ -68,6 +71,11 @@ flowchart TB
     VCHECK --> ANSWER
     CONTEXT -->|"modo sólo búsqueda"| ANSWER
     UI -.-> LAB["Laboratorio /lab<br/>controles de contexto, comparación A/B<br/>snapshots, métricas y revisión humana"]
+    UI -.-> AGENT["Agentic RAG experimental · /api/agent<br/>LLM selecciona herramientas mediante JSON<br/>2 recuperaciones · 4 herramientas · hasta 5 llamadas LLM"]
+    AGENT --> SEARCH
+    AGENT --> VSEARCH
+    AGENT --> CONTEXT
+    AGENT -.-> VLM
     LAB -.->|"índices del baseline textual"| INDEX
     LAB -.-> LLM
     LAB -.-> SCOPE
@@ -89,7 +97,7 @@ la corrección de la respuesta.
 | Extracción PDF | pypdf, pdfplumber; render con pypdfium2 |
 | Segmentación | PI-RADS: ventanas de 512 tokens E5 o cortes estructurales. BI-RADS: secciones y filas con encabezados y notas |
 | Embeddings | Qwen3 Embedding 0.6B, 1024 dimensiones; alternativa multilingual E5 base, 768 dimensiones |
-| Índice y búsqueda | NumPy + BM25, fusión RRF y categorías tabulares explícitas; hasta 4 pasajes |
+| Índice y búsqueda | Qdrant local o NumPy, BM25, fusión RRF y categorías tabulares explícitas; hasta 4 pasajes |
 | Reranking | Qwen3-Reranker-0.6B local sobre el pool común; figuras representadas por texto asociado; activado por defecto |
 | Generador común | Qwen3-VL 2B Instruct, Q4_K_M, servido por Ollama local; texto y PNG original en una única consulta |
 | Baseline de laboratorio | Qwen3 4B Instruct 2507, Q4_K_M; alternativa textual y campos de alcance verificados sin LLM |
@@ -152,12 +160,40 @@ búsqueda documental y respuestas con citas. Configuración mediante `.env` a pa
 de [`.env.example`](.env.example); el modo local usa `OLLAMA_NO_CLOUD=1` y no requiere
 clave API.
 
+Para migrar a Qdrant persistente local en un equipo con el paso 03 completado:
+
+~~~powershell
+uv sync --locked --extra embeddings --extra qdrant
+uv run --locked --extra embeddings --extra qdrant radiology-rag qdrant-import
+uv run --locked --extra embeddings --extra qdrant radiology-rag chat --vector-store qdrant --open
+~~~
+
+La importación reutiliza los embeddings verificados. El chat consulta Qdrant
+para el ranking denso y usa los pasajes JSONL verificados para BM25 y citas.
+La base persiste en `output/qdrant-local` y requiere acceso exclusivo de un proceso.
+Cierra el chat antes de importar otra ejecución. En equipos con un servidor Qdrant
+en loopback (`127.0.0.1:6333`), usa `qdrant-import --server` y
+`chat --vector-store qdrant-server`. [Modos del cliente oficial](https://github.com/qdrant/qdrant-client#local-mode).
+
 Laboratorio en **http://127.0.0.1:8765/lab**. Preparar los casos con
 `uv run python scripts/prepare_lab_dataset.py`: evaluación de recuperación,
 controles de contexto, trazas y revisión humana. [Método y límites](docs/laboratory.md).
 
 El chat selecciona texto, tablas y figuras sin cambiar de modo y muestra las
 fuentes enviadas al generador. [Pipeline multimodal](docs/multimodal.md).
+
+Modo **Agentic RAG** orquestado con LangGraph: selección de herramientas documentales, recuperación
+iterativa acotada y trazas. **Comparar chat y agente** usa la misma consulta y el
+generador común de forma secuencial. El baseline mantiene sus endpoints.
+El laboratorio añade brazos B0–B4 con el mismo modelo y presupuestos explícitos.
+[Arquitectura y API del agente](docs/agentic_rag.md) · [evaluación](docs/agentic_rag_evaluation.md).
+
+```powershell
+# Fixture sintética, sin GPU ni servicios:
+uv run python scripts/run_agent.py
+# Añadir controles draft de desarrollo conservando las referencias y splits originales:
+uv run python scripts/prepare_agent_development.py
+```
 
 ## Estado y límites
 
@@ -192,3 +228,10 @@ recuperación bilingüe. Las anotaciones de evaluación se mantienen en
 - [Laboratorio de evaluación](docs/laboratory.md)
 - [Reranking y selección del contexto](docs/reranking.md)
 - [RAG multimodal](docs/multimodal.md)
+- [Agentic RAG: arquitectura, contratos y herramientas](docs/agentic_rag.md)
+- [Evaluación pareada B0–B4](docs/agentic_rag_evaluation.md)
+- [Informe Phase 1 y límites de validación](docs/AGENTIC_RAG_PHASE_1_REPORT.md)
+
+Notebooks educativos: **00–03** cubren el RAG; **04–06** introducen salidas
+estructuradas, agentes y evaluación. Los nuevos ejemplos usan mocks por defecto;
+la ejecución de modelos locales es una opción explícita.
