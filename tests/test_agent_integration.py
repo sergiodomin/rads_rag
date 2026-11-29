@@ -186,13 +186,15 @@ def test_local_service_e2e_uses_real_adapters_and_shared_final_generator(backend
                     "evidence_ids": [s["evidence_id"] for s in view["evidence"]]}]
             n[0] += 1
         else:
+            assert "Required output language: English" in messages[0]["content"]
             value = {"answer": "Synthetic supported answer", "image_source_id": "none",
                      "text_source_ids": ["S1", "S2"], "abstain": False}
         return SimpleNamespace(content=json.dumps(value), done_reason="stop",
                                metrics=lambda: {"prompt_tokens": 20, "completion_tokens": 10})
     monkeypatch.setattr(local.VisualRAG, "generate", generate)
     result = local.AgentService(engine).respond({"message": "Synthetic requirements",
-        "system": "all", "reranker": "none", "collection": "structural_512"})
+        "system": "all", "reranker": "none", "collection": "structural_512",
+        "answer_language": "en"})
     assert result["termination_reason"] == "answer"
     assert len(result["evidence_id_map"]) == 2
     assert result["metrics"]["llm_calls"] == 4

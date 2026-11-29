@@ -79,6 +79,7 @@ class LocalAgentBackend:
     def __init__(self, engine, payload, *, already_locked=False, breast_modality=None):
         self.engine, self.root = engine, engine.root
         _, _, self.encoder, self.collection = validate_request(payload)
+        self.answer_language = payload.get("answer_language")
         if not engine.settings.is_local:
             raise ValueError("Agentic RAG requires the existing local Ollama runtime.")
         self.visual = VisualRAG(engine)
@@ -243,6 +244,7 @@ class LocalAgentBackend:
              "requires_calcification": self.requires_calcification,
              "grounded_recovery": state.events[-1]["kind"] == "grounded_recovery"},
             profile={**self.profile, "num_ctx": limits.context_tokens},
+            answer_language=self.answer_language,
             timeout_seconds=max(0.01, remaining / 4))
         result["evidence_id_map"] = {s["id"]: s["evidence_id"] for s in result["sources"]}
         result["trace"]["excluded_before_final_context"] = [

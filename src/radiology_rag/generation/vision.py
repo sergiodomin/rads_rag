@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from tokenizers import Tokenizer
 
-from radiology_rag.chat import NO_EVIDENCE, BusyError, validate_request
+from radiology_rag.chat import NO_EVIDENCE, BusyError, answer_language_instruction, validate_request
 from radiology_rag.evaluation.lab_dataset import atomic_json
 from radiology_rag.generation.ollama import OllamaCloudClient
 from radiology_rag.ingestion.catalog import sha256_file
@@ -284,7 +284,8 @@ class VisualRAG:
             if len(content) > spec["max_text_characters"]:
                 raise ValueError("El texto de la consulta visual es demasiado largo.")
             messages = [
-                {"role": "system", "content": VISUAL_SYSTEM},
+                {"role": "system", "content": VISUAL_SYSTEM + answer_language_instruction(
+                    payload.get("answer_language"))},
                 *history,
                 {"role": "user", "content": content},
             ]

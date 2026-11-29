@@ -150,6 +150,7 @@ function updateMode() {
   $("visual-info").hidden = search;
   $("visual-info").textContent = "El chat combina textos, tablas y figuras recuperadas con un generador común.";
   $("model").disabled = search || state.busy || Boolean(state.commonGenerator);
+  $("answer-language").disabled = search || state.busy;
   $("cloud-note").textContent = search ? "Búsqueda local de fragmentos; sin generación."
     : "El chat selecciona la evidencia y envía al mismo modelo el texto y las imágenes pertinentes.";
   if ($("mode").value.includes("agent")) $("cloud-note").textContent = "Agente experimental: hasta 2 búsquedas, 4 herramientas y 5 llamadas al modelo. La comparación ejecuta primero el chat y después el agente, sin historial.";
@@ -186,7 +187,7 @@ async function sendQuestion(event) {
       message: question, history: recentHistory(), encoder: $("encoder").value,
       collection: $("collection").value, model: $("model").value, system: $("system").value,
       reranker: $("reranker").value, visual_asset: $("visual-asset").value,
-      visual_context: state.visualContext
+      visual_context: state.visualContext, answer_language: $("answer-language").value
     };
     if (agentMode) payload.history = state.history.filter(m => m.role === "user").slice(-6);
     if (compareAgent) payload.history = [];

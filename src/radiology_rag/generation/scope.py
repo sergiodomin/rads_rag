@@ -2,8 +2,9 @@
 import re
 
 
-def scope_comparison(sources, profiles, systems, question):
-    english = bool(re.search(r"\b(?:difference|differences|compare|between)\b", question, re.I))
+def scope_comparison(sources, profiles, systems, question, *, answer_language=None):
+    english = (answer_language == "en" if answer_language else
+               bool(re.search(r"\b(?:difference|differences|compare|between)\b", question, re.I)))
     language = "en" if english else "es"
     lines, used, evidence = [], set(), []
     for system in sorted(systems):

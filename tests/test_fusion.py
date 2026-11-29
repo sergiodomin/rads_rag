@@ -168,6 +168,19 @@ def test_unified_entry_uses_same_generator_for_a_plain_text_question(fused, monk
     assert result["routing"]["strategy"] == "shared_candidate_pool_v1"
 
 
+@pytest.mark.parametrize(("language", "instruction"), [
+    ("es", "Idioma de salida obligatorio: español"),
+    ("en", "Required output language: English"),
+])
+def test_unified_generator_receives_selected_answer_language(fused, language, instruction):
+    rag, calls, _ = fused
+    plan = {"modality": "text", "reason": "normal_question"}
+    rag.respond(request(answer_language=language), plan)
+    messages = next(c for c in calls if isinstance(c, list))
+    assert instruction in messages[0]["content"]
+    assert json.loads(messages[-1]["content"])["question"] == "synthetic"
+
+
 def test_explicit_text_control_uses_same_vlm_without_image(fused, monkeypatch):
     rag, calls, _ = fused
     retrieve = rag.engine._retrieve

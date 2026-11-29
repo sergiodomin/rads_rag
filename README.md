@@ -160,6 +160,9 @@ búsqueda documental y respuestas con citas. Configuración mediante `.env` a pa
 de [`.env.example`](.env.example); el modo local usa `OLLAMA_NO_CLOUD=1` y no requiere
 clave API.
 
+El selector de idioma de respuesta envía español por defecto o inglés al generador
+del chat y del agente. La consulta de recuperación conserva el texto de la pregunta.
+
 Para migrar a Qdrant persistente local en un equipo con el paso 03 completado:
 
 ~~~powershell

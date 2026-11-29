@@ -10,6 +10,7 @@ from copy import deepcopy
 from radiology_rag.chat import (
     NO_EVIDENCE,
     BusyError,
+    answer_language_instruction,
     check_citations,
     grounded_messages,
     validate_request,
@@ -245,6 +246,7 @@ class FusedRAG:
                                   reranker=reranker, ranking_metrics=ranking_metrics),
                 timeout_seconds=remaining / 4 if remaining is not None else None,
                 total_token_limit=(resource_limits.total_tokens if resource_limits else None),
+                answer_language=payload.get("answer_language"),
             )
         finally:
             try:
@@ -256,7 +258,7 @@ class FusedRAG:
 
     def generate_sources(self, question, history, selected, metrics, plan, *,
                          trace_inputs=None, profile=None, timeout_seconds=None,
-                         total_token_limit=None):
+                         total_token_limit=None, answer_language=None):
         """Generate from existing evidence; caller owns the engine resource lock.
 
         Shared by the baseline and the agent. No retrieval or agent loop here.
@@ -281,7 +283,7 @@ class FusedRAG:
                 sources,
                 normalized_question=metrics["normalized_question"],
             )
-            messages[0]["content"] = SYSTEM
+            messages[0]["content"] = SYSTEM + answer_language_instruction(answer_language)
             if plan.get("breast_modality"):
                 messages[0]["content"] += (
                     f"\nLimita la respuesta a {plan['breast_modality']}. Distingue los "

@@ -118,11 +118,25 @@ def validate_request(payload):
         raise ValueError("Encoder no disponible.")
     if not isinstance(collection, str) or collection not in {"fixed_512_15", "structural_512"}:
         raise ValueError("Colección no disponible.")
+    if "answer_language" in payload and payload["answer_language"] not in ("es", "en"):
+        raise ValueError("Idioma de respuesta no disponible.")
     return question.strip(), cleaned, encoder, collection
 
 
+def answer_language_instruction(language):
+    if language == "es":
+        return ("\nIdioma de salida obligatorio: español. Redacta toda la explicación en español, "
+                "aunque la pregunta o las fuentes estén en otro idioma. Conserva las siglas, "
+                "nombres oficiales y citas literales cuando sean necesarios.")
+    if language == "en":
+        return ("\nRequired output language: English. Write the entire explanation in English, "
+                "even if the question or sources use another language. Preserve acronyms, "
+                "official names and verbatim quotations where needed.")
+    return ""
+
+
 def grounded_messages(question, history, sources, *, normalized_question=None,
-                      overview=False, comparison=False):
+                      overview=False, comparison=False, answer_language=None):
     context = [{"id": s["id"], "document": s["document"], "pages": s["pages"],
                 "printed_pages": s["printed_pages"], "text": s["text"],
                 "system": s.get("system"), "role": s.get("document_role"),
@@ -139,10 +153,11 @@ def grounded_messages(question, history, sources, *, normalized_question=None,
                           "terminology": source_glossary(sources),
                           "document_fragments": context}, ensure_ascii=False)
     instructions = SYSTEM_PROMPT
-    instructions += ("\nTraduce los términos anatómicos según terminology, vinculado a las "
-                     "fuentes. Conserva el órgano descrito: no lo sustituyas por otro.")
+    if answer_language != "en":
+        instructions += ("\nTraduce los términos anatómicos según terminology, vinculado a las "
+                         "fuentes. Conserva el órgano descrito: no lo sustituyas por otro.")
     if overview:
-        instructions += ("\nEsta pregunta pide una comparación general: responde en español "
+        instructions += ("\nEsta pregunta pide una comparación general "
                          "con un máximo de 60 palabras, en dos puntos, uno por sistema. "
                          "Incluye exclusivamente dos campos: órgano (nombre anatómico sin "
                          "adjetivos) y modalidades de imagen mencionadas en las fuentes. "
@@ -158,6 +173,7 @@ def grounded_messages(question, history, sources, *, normalized_question=None,
             fields = "órgano: nombre; modalidades: lista" if overview else "explicación breve"
             instructions += (f"\nFormato: - {system}: {fields}, seguido de una cita "
                              f"del grupo {refs}. La cita entre corchetes es obligatoria.")
+    instructions += answer_language_instruction(answer_language)
     return [{"role": "system", "content": instructions}, *history,
             {"role": "user", "content": request}]
 
@@ -528,7 +544,7 @@ class ChatEngine:
                              Path(__file__).parent / "ingestion/jats.py"),
                          "history_used_in_retrieval": history_used, "run_id": self.run_id}
 
-    def _scope_answer(self, question, sources, metrics):
+    def _scope_answer(self, question, sources, metrics, *, answer_language=None):
         if metrics.get("comparison_overview"):
             profiles_path = self.root / "data/catalog/system_profiles.v1.json"
             if profiles_path.exists():
@@ -536,7 +552,8 @@ class ChatEngine:
                 if profiles["schema_version"] != 1:
                     raise ValueError("Esquema de perfiles de alcance no compatible.")
                 result = scope_comparison(sources, profiles["profiles"],
-                                          metrics["named_systems"], question)
+                                          metrics["named_systems"], question,
+                                          answer_language=answer_language)
                 if result is not None:
                     self.release_encoder()
                     return {**result, "sources": sources, "abstained": False,
@@ -585,7 +602,8 @@ class ChatEngine:
                                               **options)
             if search_only:
                 return {"sources": sources, "metrics": metrics}
-            scoped = self._scope_answer(question, sources, metrics)
+            language = payload.get("answer_language")
+            scoped = self._scope_answer(question, sources, metrics, answer_language=language)
             if scoped is not None:
                 return scoped
             self._phase = "generating"
@@ -595,7 +613,8 @@ class ChatEngine:
             messages = grounded_messages(question, generation_history, sources,
                                          normalized_question=metrics.get("normalized_question"),
                                          overview=metrics.get("comparison_overview", False),
-                                         comparison=metrics.get("comparison", False))
+                                         comparison=metrics.get("comparison", False),
+                                         answer_language=language)
             if settings.is_local:
                 self.release_encoder()
                 metrics.update(verify_local_context(self.root, settings, messages))

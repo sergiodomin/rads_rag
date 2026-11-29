@@ -7,7 +7,7 @@
   <title>Radiology Lab · Chat documental</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/app.css">
-  <script src="/app.js?v=6" defer></script>
+  <script src="/app.js?v=7" defer></script>
 </head>
 <body>
   <aside class="sidebar" aria-label="Configuración">
@@ -20,6 +20,7 @@
     <div class="settings">
       <label for="system">Fuentes de consulta</label><select id="system"><option value="all">Todas las fuentes</option></select>
       <label for="mode">Modo</label><select id="mode"><option value="chat">Chat · selección automática</option><option value="search">Sólo buscar fragmentos</option><option value="agent">Agentic RAG · experimental</option><option value="compare-agent">Comparar chat y agente · secuencial</option></select>
+      <label for="answer-language">Idioma de respuesta</label><select id="answer-language"><option value="es" selected>Español</option><option value="en">Inglés</option></select>
       <label for="visual-asset" hidden>Figura o tabla</label><select id="visual-asset" hidden><option value="">Selección automática</option></select>
       <p id="visual-info" class="settings-note" hidden></p>
       <label for="model">Generador común <span class="cloud-label">GEN</span></label><select id="model" aria-describedby="provider-message"><option value="">Comprobando modelos…</option></select>
