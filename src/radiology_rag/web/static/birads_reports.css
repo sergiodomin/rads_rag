@@ -1,0 +1,80 @@
+.report-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  margin-top: 20px;
+}
+
+.report-grid input[type="file"] {
+  display: block;
+  max-width: 100%;
+  margin-top: 7px;
+  font: inherit;
+}
+
+#report-text {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+#report-count {
+  margin: 4px 0 16px;
+}
+
+#report-benchmark {
+  margin-top: 20px;
+}
+
+#report-benchmark h2 {
+  margin-bottom: 4px;
+}
+
+#report-benchmark td:last-child {
+  min-width: 0;
+}
+
+.report-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.report-verdict strong {
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: #e3eee8;
+  font-size: 20px;
+}
+
+.report-reference {
+  padding: 8px 12px;
+  border: 1px solid #d9e3de;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.report-output blockquote {
+  overflow-wrap: anywhere;
+}
+
+.report-output blockquote p {
+  margin: 0 0 8px;
+}
+
+.report-output blockquote button {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.report-note {
+  padding-top: 15px;
+  margin-top: 22px;
+  border-top: 1px solid #d9e3de;
+}
+
+@media (max-width: 900px) {
+  .report-grid { grid-template-columns: 1fr; }
+  header nav { flex-wrap: wrap; gap: 8px 14px; }
+}

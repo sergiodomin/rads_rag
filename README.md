@@ -1,8 +1,9 @@
 # Radiology Knowledge RAG Lab
 
 RAG multimodal local para consultar textos, tablas e imágenes documentales
-mediante un chat con fuentes verificables. Corpus: **PI-RADS v2.1 (2019)** y una
-**revisión abierta de 2026 sobre BI-RADS v2025**.
+mediante un chat con fuentes verificables. Corpus: **PI-RADS v2.1 (2019)** y
+revisiones abiertas de 2026 sobre **BI-RADS v2025** y la **clasificación OMS
+de tumores digestivos, 6.ª edición**.
 Proyecto experimental, sin validación clínica.
 
 ## Arquitectura
@@ -12,6 +13,7 @@ flowchart TB
     subgraph sources["Datos de entrada · versiones y SHA-256 registrados"]
         PI["PI-RADS v2.1 · 2019<br/>PDF del manual autorizado"]
         BI["Revisión BI-RADS v2025 · 2026<br/>PDF + XML JATS · acceso abierto"]
+        WHO["Revisión OMS digestiva · 6.ª edición<br/>PDF + XML JATS · acceso abierto"]
     end
 
     subgraph preparation["Preparación local"]
@@ -25,6 +27,7 @@ flowchart TB
         VISINDEX["Índice de regiones<br/>títulos, términos asociados y texto disponible"]
         PI --> PDF --> CHUNKS
         BI --> JATS --> CHUNKS
+        WHO --> JATS
         CHUNKS --> EMB --> INDEX
         INDEX -->|"importación opcional"| QDRANT
         PI --> REGIONS
@@ -134,12 +137,25 @@ uv run python scripts/prepare_local_generator.py
 uv run python scripts/prepare_reranker.py
 ```
 
-Para añadir la revisión BI-RADS y habilitar ambas fuentes:
+Para añadir la revisión BI-RADS:
 
 ```powershell
 uv run python scripts/prepare_birads_source.py
 uv run --extra embeddings python scripts/prepare_birads_index.py
 ```
+
+Para añadir la revisión abierta de Arends et al. sobre la 6.ª edición de la OMS,
+incluida la sección sobre pólipos colorrectales:
+
+```powershell
+uv run python scripts/prepare_birads_source.py who-digestive-6-review-2026
+uv run --extra embeddings python scripts/prepare_birads_index.py who-digestive-6-review-2026 --device cpu
+```
+
+La revisión se indexa por secciones y filas de tabla. El volumen oficial de
+IARC figura en el catálogo como referencia. [Revisión CC BY 4.0](https://doi.org/10.1111/his.70116).
+Para la recuperación, se añaden equivalentes en inglés de términos colorrectales
+conocidos junto a la consulta original.
 
 Preparar las regiones visuales y el generador común antes de abrir el chat:
 
@@ -154,7 +170,7 @@ uv run python scripts/prepare_vision_generator.py
 uv run --locked --extra embeddings radiology-rag chat --open
 ```
 
-Interfaz en **http://127.0.0.1:8765**, con filtros PI-RADS/BI-RADS/todas las fuentes,
+Interfaz en **http://127.0.0.1:8765**, con un filtro por cada corpus incorporado,
 selección de encoder y segmentación,
 búsqueda documental y respuestas con citas. Configuración mediante `.env` a partir
 de [`.env.example`](.env.example); el modo local usa `OLLAMA_NO_CLOUD=1` y no requiere
@@ -185,6 +201,21 @@ controles de contexto, trazas y revisión humana. [Método y límites](docs/labo
 El chat selecciona texto, tablas y figuras sin cambiar de modo y muestra las
 fuentes enviadas al generador. [Pipeline multimodal](docs/multimodal.md).
 
+## Pruebas de modelos locales
+
+| Vista | Entrada y medida |
+|---|---|
+| `/model-trial` | Qwen3-VL y MedGemma 2 con las mismas preguntas y fuentes congeladas. Lee `cases.json` y `results.json` desde `output/medgemma2-comparison/`. |
+| `/birads-reports` | Clasificación directa de informes mamográficos con categoría de referencia, extracción de citas y métricas por clase. La muestra fija se lee de `benchmark_input.jsonl` y `benchmark_labels.jsonl` en `data/raw/birads-report-benchmark/`. La fuente original está depositada en [Zenodo](https://doi.org/10.5281/zenodo.14827680). |
+| `/image-trial` | Visor sincronizado T2, ADC y DWI y estimación PI-RADS con `medgemma2:e4b`. Para los estudios de ejemplo se requiere el subconjunto local de [PI-CAI](https://doi.org/10.5281/zenodo.6624726) en `data/raw/picai/selected/`, con `sample_manifest.json` y las máscaras de glándula. |
+
+`scripts/evaluate_birads_reports.py --prepared-only` ejecuta la muestra fija con
+ambos modelos y guarda puntos de reanudación. `scripts/prepare_picai_previews.py`
+remuestrea ADC y DWI en T2 y prepara todos los cortes que contienen próstata
+para el visor y MedGemma. Los datos y artefactos de evaluación se preparan localmente.
+
+## Agente documental
+
 Modo **Agentic RAG** orquestado con LangGraph: selección de herramientas documentales, recuperación
 iterativa acotada y trazas. **Comparar chat y agente** usa la misma consulta y el
 generador común de forma secuencial. El baseline mantiene sus endpoints.
@@ -200,7 +231,8 @@ uv run python scripts/prepare_agent_development.py
 
 ## Estado y límites
 
-- Corpus limitado a PI-RADS v2.1 y una revisión secundaria de BI-RADS; no incluye el manual oficial BI-RADS.
+- El corpus de PI-RADS usa el manual v2.1. BI-RADS y OMS digestiva usan revisiones
+  secundarias de las respectivas ediciones.
 - Cuatro regiones visuales registradas; recuperación por metadatos y lectura del PNG seleccionado. OCR y embeddings visuales quedan pendientes.
 - CAG y GraphRAG están en el roadmap, sin implementar.
 - Se han observado errores de interpretación y atribución. Validar los IDs de cita no garantiza fidelidad semántica; las respuestas requieren contraste con las fuentes.

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026-11-15.1",
+  "catalog_version": "2026-11-30.1",
   "verified_on": "2026-11-11",
-  "scope": "Radiology reporting systems: separate system, edition, document role and publication date.",
+  "scope": "Radiology and digestive histopathology: separate system, edition, role and publication.",
   "documents": [
     {
       "id": "pirads-2.1-2019",
@@ -257,12 +257,83 @@
       },
       "expected_sha256": "2e8781056328c92d29df55c934574a6191ff9c10644d3b3e91b04d1740301bcc",
       "repository_xml_sha256": "7e4b15fd6fe6effd09b30f1e6bcdb7f967a83a7454d1617fd23978c824eea907"
+    },
+    {
+      "id": "who-digestive-6-2026",
+      "system": "WHO-DIGESTIVE",
+      "title": "Digestive System Tumours · WHO Classification of Tumours",
+      "version": "6th edition, volume 1",
+      "year": 2026,
+      "responsible": [
+        "WHO Classification of Tumours Editorial Board",
+        "IARC"
+      ],
+      "role": "current_official_manual",
+      "status": "subscription_or_print",
+      "format": "application/pdf",
+      "language": "en",
+      "isbn": "978-92-832-4548-3",
+      "source_url": "https://publications.iarc.who.int/Book-And-Report-Series/Who-Classification-Of-Tumours/Digestive-System-Tumours-2026",
+      "local_path": "data/raw/who-digestive-6-2026/manual.pdf",
+      "rights": {
+        "license": "IARC subscription or print",
+        "auto_download": false,
+        "redistribute": false,
+        "evidence_url": "https://shop.iarc.fr/pages/purchase-and-access-policy",
+        "note": "Official volume registered for provenance. The subscription content is not downloadable."
+      }
+    },
+    {
+      "id": "who-digestive-6-review-2026",
+      "system": "WHO-DIGESTIVE",
+      "title": "Changes in the 6th edition of the World Health Organization classification of tumours of the digestive system",
+      "version": "publication-2026-02-22 / describes WHO 6th edition",
+      "standard_version": "6th edition",
+      "year": 2026,
+      "published_on": "2026-02-22",
+      "responsible": [
+        "Mark J. Arends et al."
+      ],
+      "role": "secondary_narrative_review",
+      "status": "open_access_secondary_review",
+      "format": "application/pdf",
+      "language": "en",
+      "doi": "10.1111/his.70116",
+      "pmcid": "PMC13128328",
+      "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13128328/",
+      "download_url": "https://pmc-oa-opendata.s3.amazonaws.com/PMC13128328.1/PMC13128328.1.pdf",
+      "repository_metadata_url": "https://pmc-oa-opendata.s3.amazonaws.com/PMC13128328.1/PMC13128328.1.json",
+      "repository_xml_url": "https://pmc-oa-opendata.s3.amazonaws.com/PMC13128328.1/PMC13128328.1.xml",
+      "repository_version": "PMC13128328.1",
+      "local_path": "data/raw/who-digestive-6-review-2026/review.pdf",
+      "expected_pages": 20,
+      "expected_sha256": "0a187df12ee33a9c37624b0b4aab82acdca3f038de4b49e6b1971603f721e4fc",
+      "repository_xml_sha256": "7e13253e2ad644029a216bb5766bb2c68e87d805b982977150e311ec369212a4",
+      "structure": [
+        "text",
+        "tables",
+        "figures",
+        "references"
+      ],
+      "processing": {
+        "expected_tables": 4
+      },
+      "rights": {
+        "license": "Creative Commons Attribution (CC BY 4.0)",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "auto_download": true,
+        "redistribute": "Under the applicable license and attribution; originals remain outside Git",
+        "evidence_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13128328/",
+        "note": "Arends MJ et al. Histopathology 2026;88(7):1295–1314. Independent publication of changes; use the IARC volume for the full classification.",
+        "verified_on": "2026-11-30"
+      }
     }
   ],
-  "updated_on": "2026-11-15",
+  "updated_on": "2026-11-30",
   "active_document_id": "pirads-2.1-2019",
   "chat_document_ids": [
     "pirads-2.1-2019",
-    "birads-v2025-review-2026"
+    "birads-v2025-review-2026",
+    "who-digestive-6-review-2026"
   ]
 }

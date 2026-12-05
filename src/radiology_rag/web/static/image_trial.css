@@ -1,0 +1,247 @@
+.reader-page {
+  background: #f2f3f1;
+  color: #23322d;
+}
+
+.reader-header {
+  justify-content: space-between;
+  gap: 20px;
+  padding: 14px clamp(16px, 4vw, 56px);
+  min-height: 60px;
+  border-color: #dce1dd;
+}
+
+.reader-header > a {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.reader-header nav {
+  flex: initial;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  font-size: 13px;
+}
+
+.reader-header nav a {
+  padding: 4px 0;
+  color: #51615b;
+  text-decoration: none;
+}
+
+.reader-header nav a[aria-current] {
+  color: #164e40;
+  border-bottom: 2px solid #34725e;
+}
+
+.reader-page main {
+  max-width: 1680px;
+  padding: clamp(18px, 3vw, 36px) clamp(16px, 4vw, 56px);
+}
+
+.reader-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-bottom: 18px;
+}
+
+.reader-heading h1 {
+  font-size: clamp(24px, 3vw, 34px);
+}
+
+.reader-heading label {
+  margin: 0;
+  min-width: min(230px, 100%);
+  font-weight: 600;
+}
+
+.image-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 286px;
+  gap: 20px;
+  align-items: start;
+}
+
+.volume-viewer {
+  min-width: 0;
+  background: #13181a;
+  color: #dce3e4;
+  border: 1px solid #282f32;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.volume-toolbar:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(68px, 320px) auto 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  min-height: 45px;
+  border-bottom: 1px solid #2d363a;
+}
+
+.volume-toolbar button {
+  background: #222b2e;
+  border: 1px solid #374449;
+  min-width: 32px;
+  padding: 3px 6px;
+  color: #e3eaec;
+}
+
+.volume-toolbar input {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  accent-color: #83b9aa;
+}
+
+.volume-toolbar output {
+  justify-self: end;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.volume-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: #2d363a;
+}
+
+.volume-grid:focus-visible {
+  outline: 2px solid #83b9aa;
+  outline-offset: -2px;
+}
+
+.volume-grid figure {
+  min-width: 0;
+  margin: 0;
+  background: #14191c;
+}
+
+.volume-grid figcaption {
+  padding: 8px 12px;
+  border-bottom: 1px solid #2d363a;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.volume-image {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  background: #0c0f11;
+}
+
+.volume-image > :not([hidden]) {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.viewer-caption {
+  margin: 0;
+  padding: 9px 13px;
+  color: #afbec1;
+  border-top: 1px solid #2d363a;
+  font-size: 12px;
+}
+
+.image-panel {
+  min-width: 0;
+  border: 1px solid #dce1dd;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.image-panel form, .image-result {
+  padding: 16px;
+}
+
+.panel-heading h2 {
+  margin: 0 0 3px;
+}
+
+.panel-heading p, #image-match {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: #51615b;
+}
+
+#image-run {
+  width: 100%;
+  margin-top: 3px;
+}
+
+#image-files {
+  display: block;
+  margin-top: 6px;
+  max-width: 100%;
+}
+
+.image-panel #message {
+  min-height: 0;
+  margin: 9px 0 0;
+  font-size: 13px;
+}
+
+.image-panel #message:empty {
+  display: none;
+}
+
+.image-result {
+  border-top: 1px solid #dce1dd;
+}
+
+.image-verdict {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0 0 9px;
+}
+
+.image-verdict div {
+  background: #f1f5f2;
+  border-radius: 5px;
+  padding: 8px;
+}
+
+.image-verdict dt {
+  color: #51615b;
+  font-size: 11px;
+}
+
+.image-verdict dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.image-result h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+#image-reason {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1000px) {
+  .image-workspace { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 520px) {
+  .reader-header { align-items: flex-start; }
+  .reader-header nav { gap: 4px 12px; }
+  .volume-grid figcaption { padding: 7px 5px; font-size: 10px; }
+  .volume-toolbar:not([hidden]) { gap: 6px; padding: 7px; }
+}

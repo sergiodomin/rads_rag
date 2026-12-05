@@ -4,6 +4,8 @@ import json
 import math
 from dataclasses import asdict, dataclass
 
+from radiology_rag.retrieval.hybrid import DOCUMENT_SYSTEMS
+
 TOOLS = ("search_guideline_text", "search_visual_evidence", "inspect_evidence",
          "list_document_versions")
 
@@ -72,7 +74,7 @@ def strings(size=6, length=160):
 ACTION_SCHEMA = obj({
     "action": string(enum=["tool", "answer", "abstain"]),
     "tool": string(enum=[*TOOLS, "none"]),
-    "query": string(1600), "system": string(enum=["all", "PI-RADS", "BI-RADS"]),
+    "query": string(1600), "system": string(enum=list(DOCUMENT_SYSTEMS)),
     "evidence_ids": strings(4, 40), "reason": string(240),
     "missing_information": strings(),
     "possible_contradictions": strings(4),

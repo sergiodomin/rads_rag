@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Informes BI-RADS · Radiology Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/lab.css">
+  <link rel="stylesheet" href="/birads-reports.css">
+  <script src="/birads-reports.js" defer></script>
+</head>
+<body>
+<header>
+  <a href="/">r. radiology / lab</a>
+  <nav><a href="/">Consulta</a><a href="/lab">Evaluación</a>
+    <a href="/birads-reports" aria-current="page">Informes BI-RADS</a></nav>
+  <span>LOCAL</span>
+</header>
+<main>
+  <div class="heading">
+    <div><h1>Informes BI-RADS</h1>
+      <p>Revisa un informe mamográfico y comprueba qué hallazgos sustentan la categoría estimada.</p>
+    </div>
+  </div>
+  <section id="report-benchmark" class="card" hidden>
+    <h2>Evaluación de informes etiquetados</h2>
+    <p class="muted">Las métricas se calculan sobre los informes procesados. Compara los modelos
+      cuando ambas filas del mismo conjunto estén completas.</p>
+    <div class="ranking-scroll"><table>
+      <thead><tr><th>Modelo</th><th>Conjunto</th><th>Procesados</th><th>Acierto</th>
+        <th>F1 macro</th><th>Cobertura</th><th>Con citas literales</th></tr></thead>
+      <tbody id="report-metrics"></tbody>
+    </table></div>
+  </section>
+  <div class="report-grid">
+    <form id="report-form" class="card">
+      <h2>Informe</h2>
+      <div class="filters">
+        <label>Cargar archivo <span class="muted">TXT o PDF con texto</span>
+          <input id="report-file" type="file" accept=".txt,.pdf,text/plain,application/pdf">
+        </label>
+        <label>Informe de ejemplo<select id="report-example" disabled>
+          <option value="">Elige un informe</option>
+        </select></label>
+      </div>
+      <label for="report-text">Texto que recibirá el modelo</label>
+      <textarea id="report-text" rows="15"
+        placeholder="Carga un archivo, elige un ejemplo o pega el informe."></textarea>
+      <p id="report-count" class="muted"></p>
+      <label>Modelo local<select id="report-model">
+        <option value="medgemma">MedGemma 2 E4B</option>
+        <option value="qwen">Qwen3-VL 2B</option>
+      </select></label>
+      <button id="report-run" type="submit" disabled>Clasificar informe</button>
+    </form>
+    <section class="card report-output" aria-labelledby="result-title">
+      <h2 id="result-title">Resultado de la clasificación</h2>
+      <p id="message" role="status" aria-live="polite"></p>
+      <p id="report-empty" class="muted">Aquí verás la categoría, el motivo y los fragmentos citados.</p>
+      <div id="report-result" hidden>
+        <div class="report-verdict">
+          <strong id="report-category"></strong>
+          <span id="report-runtime" class="muted"></span>
+        </div>
+        <p id="report-reference" class="report-reference" hidden></p>
+        <h3>Justificación del modelo</h3>
+        <p id="report-reason"></p>
+        <h3>Fragmentos del informe</h3>
+        <div id="report-evidence"></div>
+      </div>
+      <p class="muted report-note">Estimación experimental a partir de texto. Las citas se
+        cotejan con el informe. Su interpretación requiere revisión.</p>
+    </section>
+  </div>
+</main>
+</body>
+</html>

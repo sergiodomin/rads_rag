@@ -4,13 +4,27 @@ import os
 import shutil
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from radiology_rag.agents.local import AgentService
 from radiology_rag.chat import BusyError, ChatEngine
 from radiology_rag.config import Settings
+from radiology_rag.evaluation.birads_reports import (
+    MAX_REPORT_CHARS,
+    ReportModelError,
+    classify_from_web,
+)
+from radiology_rag.evaluation.image_trial import (
+    MAX_REQUEST_BYTES,
+    ImageTrialError,
+    image_case_path,
+    image_cases,
+    run_image_trial,
+)
 from radiology_rag.evaluation.lab import EvaluationLab
+from radiology_rag.evaluation.model_trial import run_trial, trial_cases
 from radiology_rag.generation.local_runtime import ensure_local_runtime
 from radiology_rag.generation.ollama import OllamaError
 from radiology_rag.generation.vision import VisualRAG
@@ -18,6 +32,63 @@ from radiology_rag.paths import within
 from radiology_rag.routing import UnifiedChat
 
 ASSETS = Path(__file__).parent / "static"
+MAX_REPORT_PDF_BYTES = 6 * 1024 * 1024
+
+
+def report_examples(root):
+    examples = root / "data/raw/birads-report-benchmark/benchmark_input.jsonl"
+    if not examples.is_file():
+        return []
+    with examples.open(encoding="utf-8") as stream:
+        return [json.loads(line) for line in stream if line.strip()]
+
+
+def classify_birads_report(engine, payload):
+    result = classify_from_web(engine, payload)
+    example_id = payload.get("example_id")
+    if not isinstance(example_id, str) or not example_id:
+        return result
+    if not any(row["id"] == example_id and row["findings"].strip() == payload["report"].strip()
+               for row in report_examples(engine.root)):
+        return result
+    labels = engine.root / "data/raw/birads-report-benchmark/benchmark_labels.jsonl"
+    if labels.is_file():
+        with labels.open(encoding="utf-8") as stream:
+            for line in stream:
+                row = json.loads(line)
+                if row["id"] == example_id:
+                    result["reference_category"] = str(row["reference_birads"])
+                    break
+    return result
+
+
+def report_metrics(root):
+    directory = root / "output/birads-report-evaluation"
+    results = []
+    for model in ("medgemma", "qwen"):
+        try:
+            result = json.loads((directory / f"{model}-metrics.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        results.append(result)
+    return results
+
+
+def extract_report_pdf(data):
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    try:
+        reader = PdfReader(BytesIO(data), strict=False)
+        if reader.is_encrypted or len(reader.pages) > 10:
+            raise ValueError("Usa un PDF sin contraseña de hasta 10 páginas.")
+        pages = [page.extract_text().strip() for page in reader.pages]
+    except (PdfReadError, TypeError, RecursionError, IndexError) as error:
+        raise ValueError("No se pudo leer el PDF.") from error
+    report = "\n\n".join(filter(None, pages))
+    if not report:
+        raise ValueError("El PDF no contiene texto legible. Pega el texto o usa un TXT.")
+    return report
 
 
 def build_server(engine, port=8765, lab=None):
@@ -75,6 +146,27 @@ def build_server(engine, port=8765, lab=None):
                 if path == "/api/visual":
                     self._json(200, visual.metadata())
                     return
+                if path == "/api/model-trial":
+                    self._json(200, trial_cases(engine.root))
+                    return
+                if path == "/api/birads-reports":
+                    self._json(200, {"max_chars": MAX_REPORT_CHARS,
+                                     "max_pdf_bytes": MAX_REPORT_PDF_BYTES,
+                                     "examples": report_examples(engine.root)})
+                    return
+                if path == "/api/birads-reports/metrics":
+                    self._json(200, report_metrics(engine.root))
+                    return
+                if path == "/api/image-trial":
+                    self._json(200, image_cases(engine.root))
+                    return
+                if path.startswith("/picai-preview/") and path.endswith(".png"):
+                    identifier = path.removeprefix("/picai-preview/").removesuffix(".png")
+                    file = image_case_path(engine.root, identifier)
+                    self._headers(200, "image/png", file.stat().st_size)
+                    with file.open("rb") as stream:
+                        shutil.copyfileobj(stream, self.wfile)
+                    return
                 if path.startswith("/visual/") and path.endswith(".png"):
                     relative = path.removeprefix("/visual/")
                     full_page = relative.endswith("/page.png")
@@ -95,6 +187,20 @@ def build_server(engine, port=8765, lab=None):
                     return
                 files = {"/": (ASSETS / "index.html", "text/html; charset=utf-8"),
                          "/lab": (ASSETS / "lab.html", "text/html; charset=utf-8"),
+                         "/model-trial": (ASSETS / "model_trial.html", "text/html; charset=utf-8"),
+                         "/model-trial.js": (ASSETS / "model_trial.js",
+                                             "text/javascript; charset=utf-8"),
+                         "/birads-reports": (ASSETS / "birads_reports.html",
+                                             "text/html; charset=utf-8"),
+                         "/birads-reports.js": (ASSETS / "birads_reports.js",
+                                                "text/javascript; charset=utf-8"),
+                         "/birads-reports.css": (ASSETS / "birads_reports.css",
+                                                 "text/css; charset=utf-8"),
+                         "/image-trial": (ASSETS / "image_trial.html", "text/html; charset=utf-8"),
+                         "/image-trial.js": (ASSETS / "image_trial.js",
+                                              "text/javascript; charset=utf-8"),
+                         "/image-trial.css": (ASSETS / "image_trial.css",
+                                               "text/css; charset=utf-8"),
                          "/lab.js": (ASSETS / "lab.js", "text/javascript; charset=utf-8"),
                          "/lab.css": (ASSETS / "lab.css", "text/css; charset=utf-8"),
                          "/app.css": (ASSETS / "app.css", "text/css; charset=utf-8"),
@@ -124,18 +230,33 @@ def build_server(engine, port=8765, lab=None):
                 # Consumir el cuerpo acotado antes de rechazar la petición evita
                 # que Windows cierre con RST y se pierda la respuesta HTTP de error.
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 65536:
+                path = urlsplit(self.path).path
+                is_report_pdf = path == "/api/birads-reports/pdf"
+                limit = MAX_REPORT_PDF_BYTES if is_report_pdf else 65536
+                if path == "/api/image-trial":
+                    limit = MAX_REQUEST_BYTES
+                if not 0 < length <= limit:
                     self._json(413, {"error": "La consulta es demasiado grande o está vacía."})
                     return
                 self.connection.settimeout(15)
                 raw = self.rfile.read(length)
                 if not self._allowed():
                     return
-                path = urlsplit(self.path).path
+                if is_report_pdf:
+                    if self.headers.get_content_type() != "application/pdf":
+                        self._json(415, {"error": "Se requiere un PDF."})
+                        return
+                    self._json(200, {"report": extract_report_pdf(raw)})
+                    return
                 lab_actions = {"/api/lab/start": lab.start,
                                "/api/lab/cancel": lambda _: lab.cancel(),
                                "/api/lab/reference-review": lab.review_case,
-                               "/api/lab/result-review": lab.review_record}
+                               "/api/lab/result-review": lab.review_record,
+                               "/api/model-trial": lambda data: run_trial(engine, data),
+                               "/api/image-trial": lambda data: run_image_trial(engine, data),
+                               "/api/birads-reports": lambda data: classify_birads_report(
+                                   engine, data
+                               )}
                 if path not in {"/api/chat", "/api/search", "/api/agent",
                                 "/api/visual/chat", *lab_actions}:
                     self._json(404, {"error": "Ruta no encontrada."})
@@ -156,6 +277,8 @@ def build_server(engine, port=8765, lab=None):
                 pass
             except BusyError as error:
                 self._json(409, {"error": str(error)})
+            except (ReportModelError, ImageTrialError) as error:
+                self._json(502, {"error": str(error)})
             except (ValueError, UnicodeError) as error:
                 message = ("JSON de consulta no válido." if isinstance(error, json.JSONDecodeError)
                            else str(error))

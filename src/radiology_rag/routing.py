@@ -4,7 +4,7 @@ import re
 
 from radiology_rag.chat import validate_request
 from radiology_rag.fusion import FusedRAG
-from radiology_rag.retrieval.hybrid import fold, normalize_question, query_intent
+from radiology_rag.retrieval.hybrid import DOCUMENT_SYSTEMS, fold, normalize_question, query_intent
 
 VISUAL_CUES = re.compile(
     r"\b(?:color(?:es)?|colou?rs?|flechas?|arrows?|diagramas?|diagrams?|figuras?|figures?|"
@@ -41,7 +41,7 @@ class UnifiedChat:
         ):
             raise ValueError("Plan de evidencia o contexto visual no válidos.")
         system = payload.get("system", "PI-RADS")
-        if not isinstance(system, str) or system not in {"all", "PI-RADS", "BI-RADS"}:
+        if not isinstance(system, str) or system not in DOCUMENT_SYSTEMS:
             raise ValueError("Sistema documental no disponible.")
         visual_intent = bool(VISUAL_CUES.search(query))
         visual_intent |= bool(IMAGE_CUES.search(query) and IMAGE_ACTION.search(query))

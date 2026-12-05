@@ -1,4 +1,5 @@
-"""Prepara el PDF y XML abiertos fijados en el catálogo BI-RADS."""
+"""Prepara el PDF y XML abiertos fijados en el catálogo."""
+import argparse
 import hashlib
 import json
 from urllib.parse import urlsplit
@@ -11,9 +12,15 @@ from radiology_rag.paths import project_root, within
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("document_id", nargs="?", default="birads-v2025-review-2026")
+    args = parser.parse_args()
     root = project_root()
-    doc = next(d for d in load_catalog(root / "data/catalog/documents.v1.json")["documents"]
-               if d["id"] == "birads-v2025-review-2026")
+    doc = next((d for d in load_catalog(root / "data/catalog/documents.v1.json")["documents"]
+                if d["id"] == args.document_id and d.get("repository_xml_url")
+                and d["rights"].get("auto_download")), None)
+    if doc is None:
+        parser.error("El documento no tiene PDF y XML autorizados para descarga.")
     pdf = within(root, doc["local_path"])
     if not pdf.exists():
         acquire(root, doc)

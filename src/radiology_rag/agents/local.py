@@ -16,7 +16,7 @@ from radiology_rag.fusion import FusedRAG
 from radiology_rag.generation.vision import VisualRAG
 from radiology_rag.ingestion.catalog import sha256_file
 from radiology_rag.paths import within
-from radiology_rag.retrieval.hybrid import fold, normalize_question, query_intent
+from radiology_rag.retrieval.hybrid import DOCUMENT_SYSTEMS, fold, normalize_question, query_intent
 from radiology_rag.retrieval.reranking import (
     LocalReranker,
     model_spec,
@@ -49,6 +49,7 @@ reformulate a targeted second search. Do not repeat a search. Stay within the us
 system/version filter. No arbitrary files, URLs, shell, recursive agents or downloads.
 For a query that mentions both PI-RADS and BI-RADS, use system=all if the user's
 filter permits it. A search filtered to one system must mention only that system.
+For colorectal histopathology and WHO Digestive System Tumours use WHO-DIGESTIVE.
 If a tool returns an argument/filter error, correct the query/filter before retrying.
 For search actions use query/system and empty evidence_ids. For inspect use existing
 evidence_ids and empty query. Listing takes neither. For answer/abstain use tool=none,
@@ -279,7 +280,7 @@ class AgentService:
     def respond(self, payload, *, already_locked=False, cancelled=lambda: False):
         question, history, _, _ = validate_request(payload)
         system, version = payload.get("system", "all"), payload.get("version", "")
-        if (not isinstance(system, str) or system not in {"all", "PI-RADS", "BI-RADS"}
+        if (not isinstance(system, str) or system not in DOCUMENT_SYSTEMS
                 or not isinstance(version, str) or len(version) > 80):
             raise ValueError("Invalid system/version request")
         limits = Limits.from_dict(payload.get("agent_limits", {}))

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Qwen y MedGemma · Radiology Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/lab.css">
+  <script src="/model-trial.js" defer></script>
+</head>
+<body>
+<header>
+  <a href="/">r. radiology / lab</a>
+  <nav><a href="/">Consulta</a><a href="/lab">Evaluación</a></nav>
+  <span>LOCAL</span>
+</header>
+<main>
+  <div class="heading">
+    <div><h1>Qwen y MedGemma</h1><p>Prueba ambos modelos con las mismas preguntas y fuentes.</p></div>
+    <span id="test-settings" class="badge"></span>
+  </div>
+  <form id="trial" class="card">
+    <div class="filters">
+      <label>Pregunta<select id="case" disabled></select></label>
+      <label>Modelo<select id="trial-model" disabled></select></label>
+    </div>
+    <blockquote id="trial-question"></blockquote>
+    <button id="trial-run" type="submit" disabled>Probar pregunta</button>
+  </form>
+  <p id="message" role="status" aria-live="polite"></p>
+  <div id="trial-results" class="comparison setup"></div>
+  <details id="trial-evidence" hidden>
+    <summary>Ver los fragmentos utilizados</summary>
+    <div id="trial-sources"></div>
+  </details>
+</main>
+</body>
+</html>

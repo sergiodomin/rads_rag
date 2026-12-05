@@ -15,7 +15,12 @@ from radiology_rag.generation.ollama import OllamaCloudClient
 from radiology_rag.ingestion.catalog import sha256_file
 from radiology_rag.ingestion.parsing import fingerprint
 from radiology_rag.paths import within
-from radiology_rag.retrieval.hybrid import bm25_scores, normalize_question, query_intent
+from radiology_rag.retrieval.hybrid import (
+    DOCUMENT_SYSTEMS,
+    bm25_scores,
+    normalize_question,
+    query_intent,
+)
 
 VISUAL_SYSTEM = f"""Eres un asistente documental de radiología, no un diagnosticador.
 Responde en el idioma de la pregunta, de forma breve, usando sólo la evidencia S1
@@ -236,7 +241,7 @@ class VisualRAG:
         condition = payload.get("visual_input", "image")
         if (
             not isinstance(system, str)
-            or system not in {"all", "PI-RADS", "BI-RADS"}
+            or system not in DOCUMENT_SYSTEMS
             or not isinstance(identifier, str)
             or len(identifier) > 100
             or not isinstance(condition, str)

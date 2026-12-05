@@ -9,17 +9,40 @@ import numpy as np
 from radiology_rag.retrieval.dense import exact_search
 
 NAME_SEPARATOR = r"[\s_\-\u2010-\u2015\u2212]*"
+WHO_DIGESTIVE = "WHO-DIGESTIVE"
 # One registry for aliases, canonical names and query-intent recognition.
 # Adding a name does not incorporate its documents or enable a new chat filter.
 SYSTEM_ALIASES = {
     "PI-RADS": (rf"pi{NAME_SEPARATOR}rads",),
     "BI-RADS": (rf"bi{NAME_SEPARATOR}rads", r"birdas"),
+    WHO_DIGESTIVE: (rf"who{NAME_SEPARATOR}digestive", rf"oms{NAME_SEPARATOR}digestiv[oa]"),
 }
+DOCUMENT_SYSTEMS = ("all", *SYSTEM_ALIASES)
+COLORECTAL_TOPIC = re.compile(
+    r"\b(?:colorr?ect\w*|colon(?:ic[oa]s?)?|recto|"
+    r"serrated (?:polyps?|lesions?|adenomas?|polyposis)|"
+    r"(?:polipos?|adenomas?|lesion(?:es)?|poliposis) serrad[oa]s?)\b"
+)
+COLORECTAL_TERMS = (
+    (r"\bpolipos? colorrectales? grandes?\b", "large colorectal polyps"),
+    (r"\b(?:polipos? (?:colorrectales?|colonic[oa]s?|de colon))\b", "colorectal polyps"),
+    (r"\badenomas? serrados? tradicional(?:es)?\b", "traditional serrated adenoma"),
+    (r"\blesion(?:es)? serradas? sesil(?:es)?\b", "sessile serrated lesion"),
+    (r"\bpolipos? serrados?\b", "serrated polyps"),
+    (r"\bpolipos? hiperplasicos?\b", "hyperplastic polyps"),
+    (r"\bdisplasia convencional\b", "conventional dysplasia"),
+    (r"\bpoliposis serrada\b", "serrated polyposis"),
+)
 
 
 def fold(text):
     return "".join(c for c in unicodedata.normalize("NFKD", text.lower())
                    if not unicodedata.combining(c))
+
+
+def colorectal_search_terms(question):
+    text = fold(question)
+    return [term for pattern, term in COLORECTAL_TERMS if re.search(pattern, text)]
 
 
 def normalize_question(question):
@@ -41,6 +64,8 @@ def query_intent(question):
     text = fold(question)
     systems = {name for name in SYSTEM_ALIASES
                if re.search(r"\b" + re.escape(name.lower()) + r"(?=\b|[0-6])", text)}
+    if not systems and COLORECTAL_TOPIC.search(text):
+        systems.add(WHO_DIGESTIVE)
     categories = {}
     names = "|".join(re.escape(name.lower()) for name in SYSTEM_ALIASES)
     expression = (r"(" + names + r")\s*(?:(?:categoria|category|categories)\s*)?"

@@ -32,6 +32,7 @@ exactamente a qué fuente corresponde cada imagen adjunta. Un PNG es evidencia v
 una leyenda o palabras asociadas no demuestran sus colores, flechas ni posiciones.
 Combina las fuentes útiles, separando sistemas y versiones. Conserva condiciones,
 excepciones, notas, operadores y unidades. En tablas usa los pares columna-valor.
+Atribuye a la publicación secundaria las afirmaciones que se apoyan en una revisión.
 Usa terminology para traducir términos sin cambiar el órgano. No añadas datos de memoria.
 Devuelve sólo JSON: answer (respuesta breve sin citas en su interior), image_source_id
 (ID de la imagen utilizada, o none), text_source_ids (IDs de los textos utilizados)

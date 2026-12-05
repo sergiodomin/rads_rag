@@ -376,7 +376,8 @@ async function initialize() {
     state.commonGenerator = status.common_generator || null;
     $("library-summary").textContent = `${documents.length} documentos · versiones identificadas`;
     for (const system of new Set(documents.map(d => d.system))) {
-      const option = element("option", "", system); option.value = system; $("system").append(option);
+      const label = system === "WHO-DIGESTIVE" ? "OMS · Histopatología digestiva" : system;
+      const option = element("option", "", label); option.value = system; $("system").append(option);
     }
     $("document-links").replaceChildren();
     for (const doc of documents) {

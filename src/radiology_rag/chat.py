@@ -20,6 +20,9 @@ from radiology_rag.ingestion.jats import table_context_lookup
 from radiology_rag.paths import within
 from radiology_rag.retrieval.dense import load_local_encoder, read_jsonl
 from radiology_rag.retrieval.hybrid import (
+    DOCUMENT_SYSTEMS,
+    WHO_DIGESTIVE,
+    colorectal_search_terms,
     comparison_queries,
     comparison_search,
     hybrid_search,
@@ -82,7 +85,7 @@ class RetrievalScopeError(ValueError):
 
 
 def validate_retrieval_scope(question, system):
-    if not isinstance(system, str) or system not in {"all", "PI-RADS", "BI-RADS"}:
+    if not isinstance(system, str) or system not in DOCUMENT_SYSTEMS:
         raise RetrievalScopeError("Sistema documental no disponible.")
     normalized, corrections = normalize_question(question)
     named_systems, categories = query_intent(normalized)
@@ -380,6 +383,8 @@ class ChatEngine:
             raise ValueError("Pool de candidatos o política de contexto no válidos.")
         normalized, corrections, named_systems, categories = validate_retrieval_scope(
             question, system)
+        if system == "all" and named_systems == {WHO_DIGESTIVE}:
+            system = WHO_DIGESTIVE
         comparison = len(named_systems) > 1
         overview = comparison and overview_comparison(normalized, categories)
         rows, matrix = self.collections[encoder_id, collection]
@@ -404,11 +409,19 @@ class ChatEngine:
         if not fits(query):
             raise ValueError("La pregunta supera la ventana del encoder. "
                              "Acórtala y vuelve a enviar.")
+        lexical_query = normalized
+        search_terms = colorectal_search_terms(question) if system == WHO_DIGESTIVE else []
+        if search_terms:
+            candidate = f"{query}\nSearch terms: {', '.join(search_terms)}"
+            if fits(candidate):
+                lexical_query = query = candidate
+            else:
+                search_terms = []
         previous = [m["content"] for m in history if m["role"] == "user"][-1:]
         history_used = False
         if (previous and not categories and not comparison
                 and normalize_question(previous[0])[0] != normalized):
-            candidate = f"{normalized}\nPrevious question for context: {previous[0]}"
+            candidate = f"{query}\nPrevious question for context: {previous[0]}"
             if fits(candidate):
                 query, history_used = candidate, True
         self._phase = "retrieving"
@@ -437,7 +450,8 @@ class ChatEngine:
         else:
             vector = encoder.encode([prefix + query]) if encoder is not None else None
             positions, scores, lexical, fused, matches = hybrid_search(
-                normalized, vector, rows, matrix, categories, method=method, dense_rank=dense_rank)
+                lexical_query, vector, rows, matrix, categories,
+                method=method, dense_rank=dense_rank)
         if candidate_count:
             positions = positions[:candidate_count]
         candidates = []
@@ -527,6 +541,7 @@ class ChatEngine:
                          "encoder": encoder_id, "collection": collection,
                          "system_filter": system,
                          "normalized_question": normalized, "query_corrections": corrections,
+                         "search_terms": search_terms,
                          "requested_categories": {k: sorted(v) for k, v in categories.items()},
                          "named_systems": sorted(named_systems),
                          "comparison": comparison, "comparison_overview": overview,
@@ -579,7 +594,7 @@ class ChatEngine:
         if reranker != "none":
             reranker_spec(self.root, reranker)
         system = payload.get("system", "PI-RADS")
-        if not isinstance(system, str) or system not in {"all", "PI-RADS", "BI-RADS"}:
+        if not isinstance(system, str) or system not in DOCUMENT_SYSTEMS:
             raise ValueError("Sistema documental no disponible.")
         for identifier, names in getattr(self, "document_collections", {}).items():
             doc = self.documents[identifier]

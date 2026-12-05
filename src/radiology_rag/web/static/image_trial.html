@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RM de próstata · Radiology Lab</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/lab.css">
+  <link rel="stylesheet" href="/image-trial.css">
+  <script src="/image-trial.js" defer></script>
+</head>
+<body class="reader-page">
+<header class="reader-header">
+  <a href="/">Radiology Lab</a>
+  <nav aria-label="Vistas">
+    <a href="/">Consulta</a>
+    <a href="/birads-reports">Informes BI-RADS</a>
+    <a href="/image-trial" aria-current="page">RM de próstata</a>
+  </nav>
+</header>
+<main>
+  <div class="reader-heading">
+    <h1>RM de próstata</h1>
+    <label for="image-case">Estudio
+      <select id="image-case" disabled>
+        <option value="">Cargar mis imágenes</option>
+      </select>
+    </label>
+  </div>
+  <div class="image-workspace">
+    <section class="volume-viewer" aria-label="Visor axial">
+      <div id="volume-toolbar" class="volume-toolbar" hidden>
+        <button id="slice-previous" type="button" aria-label="Corte anterior">←</button>
+        <input id="slice-slider" type="range" min="1" max="1" value="1"
+          aria-label="Seleccionar corte axial">
+        <button id="slice-next" type="button" aria-label="Corte siguiente">→</button>
+        <output id="slice-position" for="slice-slider" aria-live="off"></output>
+      </div>
+      <div id="volume-grid" class="volume-grid" aria-label="Cortes sincronizados"
+        aria-describedby="image-caption">
+        <figure>
+          <figcaption>T2 axial</figcaption>
+          <div class="volume-image"><canvas width="200" height="200"
+            role="img" aria-label="T2 axial" hidden></canvas><img alt="" hidden></div>
+        </figure>
+        <figure>
+          <figcaption>ADC</figcaption>
+          <div class="volume-image"><canvas width="200" height="200"
+            role="img" aria-label="ADC" hidden></canvas><img alt="" hidden></div>
+        </figure>
+        <figure>
+          <figcaption>DWI de b alto</figcaption>
+          <div class="volume-image"><canvas width="200" height="200"
+            role="img" aria-label="DWI de b alto" hidden></canvas><img alt="" hidden></div>
+        </figure>
+      </div>
+      <p id="image-caption" class="viewer-caption">Selecciona un estudio o carga imágenes.</p>
+    </section>
+    <aside class="image-panel" aria-label="Evaluación PI-RADS">
+      <form id="image-form">
+        <div class="panel-heading">
+          <h2>Evaluación PI-RADS</h2>
+          <p>MedGemma 2 E4B · Ollama local</p>
+        </div>
+        <div id="image-upload" class="image-upload">
+          <label for="image-files">Imágenes de RM
+            <input id="image-files" type="file" accept=".png,.jpg,.jpeg,.webp" multiple>
+          </label>
+          <p class="muted">Hasta tres PNG, JPEG o WebP · 4 MiB en total.</p>
+          <label for="image-reference">Referencia conocida
+            <select id="image-reference">
+              <option value="">Sin etiqueta</option>
+              <option value="1">PI-RADS 1</option><option value="2">PI-RADS 2</option>
+              <option value="3">PI-RADS 3</option><option value="4">PI-RADS 4</option>
+              <option value="5">PI-RADS 5</option>
+            </select>
+          </label>
+        </div>
+        <button id="image-run" type="submit" disabled>Analizar</button>
+        <p id="message" role="status" aria-live="polite"></p>
+      </form>
+      <section id="image-result" class="image-result" aria-label="Resultado" hidden>
+        <dl class="image-verdict">
+          <div><dt>Predicción</dt><dd id="image-category"></dd></div>
+          <div><dt>Referencia</dt><dd id="image-reference-result"></dd></div>
+        </dl>
+        <p id="image-match"></p>
+        <h3>Justificación</h3>
+        <p id="image-reason"></p>
+      </section>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

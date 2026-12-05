@@ -1,4 +1,5 @@
-"""Procesa la revisión abierta BI-RADS y publica su índice estructural local."""
+"""Procesa una revisión JATS y publica su índice estructural local."""
+import argparse
 import gc
 import json
 from datetime import UTC, datetime
@@ -31,10 +32,17 @@ def main():
     import psutil
     import torch
 
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("document_id", nargs="?", default="birads-v2025-review-2026")
+    parser.add_argument("--device", choices=("cuda:0", "cpu"), default="cuda:0")
+    args = parser.parse_args()
     root = project_root()
     catalog_path = root / "data/catalog/documents.v1.json"
     catalog = load_catalog(catalog_path)
-    doc = next(d for d in catalog["documents"] if d["id"] == "birads-v2025-review-2026")
+    doc = next((d for d in catalog["documents"] if d["id"] == args.document_id
+                and d.get("repository_xml_sha256")), None)
+    if doc is None:
+        parser.error("El documento no tiene XML JATS registrado.")
     pdf = within(root, doc["local_path"])
     identity = validate_pdf(pdf, doc)
     provenance = json.loads(pdf.with_suffix(".source.json").read_text(encoding="utf-8"))
@@ -45,12 +53,17 @@ def main():
         raise ValueError("El XML no corresponde a la fuente fijada.")
     counter = TokenCounter.from_project(root)
     passages, objects = build_passages(xml.read_bytes(), doc, counter)
-    if sum(o["kind"] == "table" for o in objects) != 6:
-        raise ValueError("Se esperaban seis tablas en esta revisión.")
+    table_count = sum(o["kind"] == "table" for o in objects)
+    expected = doc.get("processing", {}).get("expected_tables")
+    if doc["id"] == "birads-v2025-review-2026":
+        expected = 6
+    if expected is not None and table_count != expected:
+        raise ValueError(f"Se esperaban {expected} tablas en esta revisión.")
     models = json.loads((root / "data/catalog/embedding_models.v1.json").read_text())["models"]
     inputs = {"document_id": doc["id"], "source_sha256": identity["sha256"],
               "xml_sha256": sha256_file(xml), "models": models,
               "collections": ["structural_512"], "tokenizer_sha256": counter.spec["sha256"],
+              "embedding_device": args.device,
               "implementation": {p: sha256_file(root / p) for p in (
                   "scripts/prepare_birads_index.py", "src/radiology_rag/ingestion/jats.py",
                   "src/radiology_rag/retrieval/dense.py")},
@@ -77,13 +90,16 @@ def main():
             destination = indices / run_id
             costs = {}
             if not destination.exists():
-                if not torch.cuda.is_available() or psutil.virtual_memory().available < 3 * 1024**3:
-                    raise ValueError("Se requiere CUDA y al menos 3 GiB de RAM libre.")
+                if args.device == "cuda:0" and not torch.cuda.is_available():
+                    raise ValueError("CUDA no disponible. Utiliza --device cpu.")
+                if psutil.virtual_memory().available < 3 * 1024**3:
+                    raise ValueError("Se requieren al menos 3 GiB de RAM libre.")
                 torch.set_num_threads(2)
                 with artifact_stage(indices, prefix=".index-") as stage:
                     for spec in models:
                         print("Codificando", spec["id"], len(passages), "pasajes", flush=True)
-                        encoder = load_local_encoder(root, spec, device="cuda:0", dtype="float16")
+                        dtype = "float16" if args.device == "cuda:0" else None
+                        encoder = load_local_encoder(root, spec, device=args.device, dtype=dtype)
                         try:
                             matrix, costs[spec["id"]] = encode_cached(root, encoder, spec, [
                                 {"id": p["chunk_id"], "text": p.get("embedding_text", p["text"])}
@@ -92,7 +108,8 @@ def main():
                         finally:
                             del encoder
                             gc.collect()
-                            torch.cuda.empty_cache()
+                            if args.device == "cuda:0":
+                                torch.cuda.empty_cache()
                         folder = stage / spec["id"] / "structural_512"
                         folder.mkdir(parents=True)
                         np.save(folder / "embeddings.npy", matrix, allow_pickle=False)
@@ -107,7 +124,8 @@ def main():
             if not report.exists():
                 with artifact_stage(reports / "runs", prefix=".report-") as stage:
                     write(stage / "build.json", {"costs": costs, "passages": len(passages),
-                          "tables": 6, "figures_interpreted": 0, "evaluation_executed": False})
+                          "tables": table_count, "figures_interpreted": 0,
+                          "evaluation_executed": False})
                     write(stage / "manifest.json", {"run_id": run_id, "status": "complete",
                           "inputs": inputs, "created_at": datetime.now(UTC).isoformat(),
                           "index_manifest_sha256": sha256_file(destination / "manifest.json"),
@@ -122,9 +140,14 @@ def main():
             lock.close()
             (reports / ".publish.lock").unlink(missing_ok=True)
     # Enable only after all immutable artifacts are complete and verified.
-    catalog["chat_document_ids"] = [catalog["active_document_id"], doc["id"]]
-    write(catalog_path, catalog)
-    print("BI-RADS preparado:", run_id, len(passages), "pasajes; sin evaluación clínica.")
+    catalog = load_catalog(catalog_path)
+    ids = catalog.setdefault("chat_document_ids", [catalog["active_document_id"]])
+    if doc["id"] not in ids:
+        ids.append(doc["id"])
+        temporary = catalog_path.with_suffix(".json.tmp")
+        write(temporary, catalog)
+        temporary.replace(catalog_path)
+    print(doc["id"], "preparado:", run_id, len(passages), "pasajes; sin evaluación clínica.")
 
 
 if __name__ == "__main__":

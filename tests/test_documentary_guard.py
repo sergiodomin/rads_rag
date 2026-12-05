@@ -11,6 +11,7 @@ from radiology_rag.agents.scope import (
     source_mentions_calcification,
 )
 from radiology_rag.evaluation.claim_support import CASES, judge_claim
+from radiology_rag.retrieval.hybrid import colorectal_search_terms
 
 
 def test_personal_case_stops_before_backend_creation():
@@ -21,12 +22,25 @@ def test_personal_case_stops_before_backend_creation():
     assert not result["sources"]
 
 
+def test_colorectal_hints_match_spanish_polyp_terminology():
+    question = ("Pólipos colorrectales grandes, adenoma serrado tradicional "
+                "sin displasia convencional")
+    assert colorectal_search_terms(question) == [
+        "large colorectal polyps", "colorectal polyps",
+        "traditional serrated adenoma", "conventional dysplasia",
+    ]
+
+
 @pytest.mark.parametrize(("question", "selected", "expected"), [
     ("¿Qué dice PI-RADS v2.1 sobre 1,5 T y 3 T?", "all", ("PI-RADS", None)),
     ("¿Qué secuencia domina en la zona periférica?", "all", ("PI-RADS", None)),
     ("¿Qué indica una lesión brillante en T2?", "all", ("all", "scope_unclear")),
     ("Compara PI-RADS y BI-RADS", "all", ("all", None)),
     ("¿Qué describe BI-RADS?", "PI-RADS", ("BI-RADS", "scope_conflict")),
+    ("¿Qué cambió en los pólipos de colon según la OMS?", "all", ("WHO-DIGESTIVE", None)),
+    ("¿Qué sección trata los pólipos colorrectales grandes?", "all", ("WHO-DIGESTIVE", None)),
+    ("What changed for serrated polyps?", "all", ("WHO-DIGESTIVE", None)),
+    ("¿Qué dice la OMS digestiva?", "BI-RADS", ("WHO-DIGESTIVE", "scope_conflict")),
 ])
 def test_documentary_scope(question, selected, expected):
     assert documentary_scope(question, selected) == expected

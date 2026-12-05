@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from radiology_rag.retrieval.hybrid import DOCUMENT_SYSTEMS
+
 from .contracts import TOOLS, ToolFailure, obj, string, strings, validate
 
 
@@ -17,7 +19,7 @@ class Tool:
 class ToolRegistry:
     def __init__(self):
         search = obj({"query": string(1600, minLength=1),
-                      "system": string(enum=["all", "PI-RADS", "BI-RADS"])})
+                      "system": string(enum=list(DOCUMENT_SYSTEMS))})
         self.tools = {t.identifier: t for t in (
             Tool(TOOLS[0], "Search existing text/table indices; reformulate to find missing facts.",
                  search),

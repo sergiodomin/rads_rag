@@ -7,6 +7,8 @@ from typing import Required, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from radiology_rag.retrieval.hybrid import DOCUMENT_SYSTEMS
+
 from .contracts import Limits, ToolFailure, parse_action
 from .evidence import assess
 from .state import AgentState
@@ -31,7 +33,7 @@ class AgentRunner:
 
     def run(self, question, *, system="all", version=""):
         if (not isinstance(question, str) or not 1 <= len(question.strip()) <= 1600
-                or not isinstance(system, str) or system not in {"all", "PI-RADS", "BI-RADS"}
+                or not isinstance(system, str) or system not in DOCUMENT_SYSTEMS
                 or not isinstance(version, str) or len(version) > 80):
             raise ValueError("Invalid agent request")
         state = AgentState(question.strip(), system, version)
